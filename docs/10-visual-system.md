@@ -52,7 +52,7 @@ The mock-ups stay as the reference until 1.5e has moved their tokens into the ap
 - **View:** everything else.
   - The view cube sits top right, and the sketch status (sketch name, degrees of freedom) top left in sketch mode.
   - The status line sits bottom left: file, built, volume, size.
-  - The selection chip shows above it only while something is selected: how many, and the selector.
+  - The selection chip shows above it only while something is selected: what it is, its measurements first, and the selector behind *Code*.
   - Messages appear bottom centre.
 - **Dock:** one thing at a time, docked on the right, never over the part.
   - **Dialogs** are 312 px wide.
@@ -209,7 +209,7 @@ Each exists once and is reused (goal 7). The mock-ups show them all:
 - **Tree row** (Files) and **timeline row**: icon, name in the code's form, meta on the right. Actions appear on hover: rename and more.
 - **Inline edit:** a row becomes an input for naming and renaming. A hint below it says what Enter does, or what is wrong, in `--err` (goals 5 and 10).
 - **Message:** a dark pill at the bottom centre, with one action (*Undo*). It fades after a few seconds and stays while hovered.
-- **Selection chip:** the count in `--accent-text`, then the selector in monospace.
+- **Selection chip:** what is selected in `--accent-text`, then its measurements, largest (area, length, Ø / R; for two: how far apart and the angle; for several: the total), then where it is (centre, normal, axis) in `--muted` labels; the selectors (code to copy) behind a *Code* toggle.
 - **Status line:** quiet `--muted` text in the view; build times in its tooltip.
 - **`kbd`:** monospace, `--panel-2` with a `--line` border.
 - **Start page:** shown in the view when no workspace is open. Two cards (*Open a folder*, *Explore the examples*), then *Recent*; dropping a folder on the page opens it.

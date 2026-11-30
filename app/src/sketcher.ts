@@ -89,6 +89,9 @@ export class Sketcher implements PointerTool {
   private plane!: SketchPlane;
   private label = "";
   private session!: SketchSession;
+  /** The sketch's own undo and redo (docs/09): the sessions before each change, and the change's name. */
+  private undos: { session: SketchSession; label: string }[] = [];
+  private redos: { session: SketchSession; label: string }[] = [];
   private tool: Tool = "select";
   /** New geometry is construction (guides only, no part of the sketch's regions). */
   construction = false;
@@ -200,6 +203,8 @@ export class Sketcher implements PointerTool {
     this.plane = plane;
     this.label = label;
     this.session = session;
+    this.undos = [];
+    this.redos = [];
     this.params = session.model.params ?? [];
     this.editing = null;
     this.tool = session.model.entities.some((e) => this.drawn(e)) ? "select" : "rect";
@@ -236,12 +241,39 @@ export class Sketcher implements PointerTool {
     this.host.changed();
   }
 
-  /** Run editor actions as code edits in the kernel; the names adds made. For tests too. */
+  /** What undo and redo would step back and forth over in this sketch (for the buttons' tooltips). */
+  peek(): { undo?: string; redo?: string } { return { undo: this.undos.at(-1)?.label, redo: this.redos.at(-1)?.label }; }
+
+  /** Step back to the sketch before its last change; the change's name, or null when there is none. */
+  undo(): string | null { return this.step(this.undos, this.redos); }
+  redo(): string | null { return this.step(this.redos, this.undos); }
+
+  private step(from: { session: SketchSession; label: string }[], to: { session: SketchSession; label: string }[]): string | null {
+    if (!this.active || this.busy) return null;
+    const s = from.pop();
+    if (!s) return null;
+    to.push({ session: this.session, label: s.label });
+    this.session = s.session;
+    this.editing = null;
+    const ids = new Set([...this.model.entities.map((e) => e.id), ...this.model.constraints.map((c) => c.id)]);
+    for (const id of [...this.selected]) if (!ids.has(id)) this.selected.delete(id);
+    this.renderPanel();
+    this.redraw();
+    return s.label;
+  }
+
+  /** Run editor actions as code edits in the kernel; the names adds made. For tests too. A change is a step of
+   * the sketch's undo. */
   async act(actions: SketchAction[]): Promise<string[]> {
     this.busy = true;
     try {
       const r = await this.host.kernel.sketchAction(this.session.src, this.session.index, actions);
       const { name, plane, params } = this.session.model; // only sketch_open says these
+      if (r.src !== this.session.src) {
+        this.undos.push({ session: this.session, label: actionLabel(actions) });
+        if (this.undos.length > 200) this.undos.shift();
+        this.redos = [];
+      }
       this.session = { ...this.session, src: r.src, model: { name, plane, params, ...r.model } };
       const ids = new Set([...r.model.entities.map((e) => e.id), ...r.model.constraints.map((c) => c.id)]);
       for (const id of [...this.selected]) if (!ids.has(id)) this.selected.delete(id);
@@ -1327,6 +1359,21 @@ function discTexture(): THREE.Texture {
   g.arc(16, 16, 15, 0, 2 * Math.PI);
   g.fill();
   return (disc = new THREE.CanvasTexture(canvas));
+}
+
+/** A sketch change's name for undo's message and tooltip: "line added", "horizontal", "length 12", "moved"… */
+function actionLabel(actions: SketchAction[]): string {
+  const a = actions[0];
+  if (!a) return "change";
+  switch (a.op) {
+    case "add": return `${a.kind.replace(/_/g, " ")} added`;
+    case "constrain": return a.value !== undefined ? `${a.kind} ${a.value}` : a.kind;
+    case "dimension": return `dimension = ${a.expr}`;
+    case "move": return "moved";
+    case "delete": return "deleted";
+    case "trim": return "trimmed";
+    case "arg": return "edited";
+  }
 }
 
 function sub(a: XY, b: XY): XY { return [a[0] - b[0], a[1] - b[1]]; }

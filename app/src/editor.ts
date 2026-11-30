@@ -43,7 +43,6 @@ const marksField = StateField.define<DecorationSet>({
 
 export class Editor {
   view: EditorView;
-  private silent = false;
   private marks: Marks = { error: null, feature: null, agent: [] };
   onChange: (text: string) => void = () => {};
   /** The number of lines, after every change (typed, or the file replaced). */
@@ -52,34 +51,44 @@ export class Editor {
   onCursor: (line: number | null) => void = () => {};
 
   constructor(el: HTMLElement) {
-    this.view = new EditorView({
-      parent: el,
-      state: EditorState.create({
-        doc: "",
-        extensions: [
-          basicSetup,
-          python(),
-          syntaxHighlighting(highlight),
-          marksField,
-          EditorView.updateListener.of((u) => {
-            if (u.docChanged && !this.silent) this.onChange(u.state.doc.toString());
-            if (u.docChanged) this.onLines(u.state.doc.lines);
-            if (u.selectionSet || u.focusChanged || u.docChanged) this.onCursor(u.view.hasFocus ? u.state.doc.lineAt(u.state.selection.main.head).number : null);
-          }),
-        ],
-      }),
+    this.view = new EditorView({ parent: el, state: this.fresh("") });
+  }
+
+  /** A new editor state for `doc`: its own typing history (undo in the code never reaches past it). */
+  private fresh(doc: string, cursor = 0): EditorState {
+    return EditorState.create({
+      doc,
+      selection: { anchor: Math.min(cursor, doc.length) },
+      extensions: [
+        basicSetup,
+        python(),
+        syntaxHighlighting(highlight),
+        marksField,
+        EditorView.updateListener.of((u) => {
+          if (u.docChanged) this.onChange(u.state.doc.toString());
+          if (u.docChanged) this.onLines(u.state.doc.lines);
+          if (u.selectionSet || u.focusChanged || u.docChanged) this.onCursor(u.view.hasFocus ? u.state.doc.lineAt(u.state.selection.main.head).number : null);
+        }),
+      ],
     });
   }
 
   get text() { return this.view.state.doc.toString(); }
 
-  /** Replace the whole text (file opened or changed outside) without firing onChange. */
+  /**
+   * Replace the whole text (a file opened, a dialog's change, the agent, undo of the file) without firing onChange.
+   * The code's own undo starts afresh: it undoes typing since, never this replacement or another file's text (which
+   * it used to bring back, and the next save wrote into this file). The cursor and the scroll stay where they can.
+   */
   setText(text: string) {
     if (typeof text !== "string") throw new TypeError(`The editor's text must be a string, not ${typeof text}`); // CodeMirror would hang
     if (text === this.text) return;
-    this.silent = true;
-    this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: text } });
-    this.silent = false;
+    const top = this.view.scrollDOM.scrollTop, focused = this.view.hasFocus;
+    this.view.setState(this.fresh(text, this.view.state.selection.main.head));
+    this.view.scrollDOM.scrollTop = top;
+    if (focused) this.view.focus();
+    this.apply(); // the marks were part of the old state
+    this.onLines(this.view.state.doc.lines);
   }
 
   /** The lines of the features the agent changed (until the next change). */

@@ -112,6 +112,15 @@ step("a new sketch on Top: two clicks draw a rectangle; nothing is saved before 
   check(m.entities.filter((e) => e.kind === "line").length === 4 && /rect2 = c\.rectangle\(\(-10, -6\), \(4, 6\)\)/.test(await sketchSrc()), "two clicks drew a rectangle: rect2 = c.rectangle((-10, -6), (4, 6))");
   check((await code()) === savedConverted, "nothing is saved yet");
   check(/4 degrees of freedom/.test(await state()), "under-constrained", await state());
+  // Undo and redo inside the sketch: each change is a step (they did nothing while sketching).
+  const ctrl = async (k) => { await page.keyboard.down("Control"); await page.keyboard.press(k); await page.keyboard.up("Control"); };
+  check(await page.$eval("#undo", (b) => !b.disabled && /Undo: rectangle added/.test(b.title)), "the Undo button offers the sketch's last change", await page.$eval("#undo", (b) => b.title));
+  await ctrl("z");
+  check((await model()).entities.filter((e) => e.kind === "line").length === 0 && !(await sketchSrc()).includes("rect2") && /Undid: rectangle added/.test(await app.message()),
+    "Ctrl+Z in the sketch: the rectangle goes", await app.message());
+  await ctrl("y");
+  check((await model()).entities.filter((e) => e.kind === "line").length === 4 && /rect2 = c\.rectangle\(\(-10, -6\), \(4, 6\)\)/.test(await sketchSrc()), "Ctrl+Y: it comes back");
+  check((await code()) === savedConverted, "the file still waits for Done");
   await app.shot("sketch-1-rect.png");
   // Turned away from the sketch, right-click the empty view: View normal to looks straight at it again.
   const dir = () => page.evaluate(() => { const v = window.caad.viewer; return v.camera.position.clone().sub(v.controls.target).normalize().toArray().map((n) => +n.toFixed(3)); });

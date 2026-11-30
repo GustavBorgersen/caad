@@ -64,7 +64,9 @@ step("clicking a face shows it and its selectors", async () => {
   await page.mouse.click(x, y);
   await page.waitForFunction(() => !document.getElementById("selection").hidden, { timeout: 10_000 });
   const p = await panel();
-  check(/^Face · /.test(p) && p.includes("bracket.faces()"), "the panel shows the face and a selector", p);
+  check(/^Face · plane \| [\d,.]+ mm² \| center/.test(p) && !p.includes("bracket.faces()"), "the chip shows the face's area first, then where it is; the code is tucked away", p);
+  await page.click("#selection .more");
+  check((await panel()).includes("bracket.faces()"), "Code shows the selectors to copy", await panel());
   await app.shot("caad-4-select.png");
 });
 
@@ -74,7 +76,8 @@ step("shift-click adds a second face", async () => {
   await page.mouse.click(x, y);
   await page.keyboard.up("Shift");
   await page.waitForFunction(() => window.caad.viewer.selection.length === 2 && /faces?|edges?/.test(document.querySelector("#selection .title")?.textContent ?? ""), { timeout: 10_000 });
-  check(/^\d+ (face|edge)/.test(await panel()), "the panel shows both", await panel());
+  await page.waitForFunction(() => /apart/.test(document.querySelector("#selection .measure")?.textContent ?? ""), { timeout: 10_000 });
+  check(/^\d+ (face|edge)s?( \+ \d+ (face|edge)s?)? \| [\d,.]+ mm apart/.test(await panel()), "the chip shows both, and how far apart they are", await panel());
 });
 
 step("the selection survives a rebuild", async () => {

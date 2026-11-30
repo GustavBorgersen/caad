@@ -1,17 +1,27 @@
-// Selection panel: what is selected (type, size, position) and verified build123d selectors for it.
-import type { SelectInfo, SelectedItem } from "./kernel";
+// The selection's chip: what is selected, its measurements first and most visible (area, length, radius, the
+// distance and angle between two), then where it is; the build123d selectors (code to copy) behind "Code".
+import type { Measures, SelectInfo, SelectedItem } from "./kernel";
 import { num } from "./sketch-code";
 
 /** Selected regions of sketches (from the view): their sketch, and a point inside each in its coordinates. */
 export type SelectedRegion = { sketch: string; at: [number, number] };
 
-const fmt = (v: unknown) => Array.isArray(v) ? `(${v.map((n) => +Number(n).toFixed(3)).join(", ")})` : String(v);
-const PROPS: [string, string, string?][] = [
-  ["area", "Area", "mm²"], ["length", "Length", "mm"], ["radius", "Radius", "mm"], ["center", "Center"],
-  ["normal", "Normal"], ["axis", "Axis"], ["direction", "Direction"], ["start", "Start"], ["end", "End"],
-];
+const n = (v: unknown) => Number(v).toLocaleString(undefined, { maximumFractionDigits: 3 });
+const vec = (v: unknown) => Array.isArray(v) ? `(${v.map((x) => +Number(x).toFixed(3)).join(", ")})` : String(v);
 
-export function renderSelection(el: HTMLElement, infos: SelectInfo[], regions: SelectedRegion[] = []) {
+/** The measurement that matters most for one face or edge: what you'd ask "how big is it?" about. */
+function headline(it: SelectedItem): string[] {
+  const out: string[] = [];
+  if (it.radius !== undefined) out.push(it.kind === "edge" && it.type === "CIRCLE" ? `Ø ${n(2 * Number(it.radius))} mm` : `R ${n(it.radius)} mm`);
+  if (it.area !== undefined) out.push(`${n(it.area)} mm²`);
+  if (it.length !== undefined) out.push(it.type === "CIRCLE" ? `length ${n(it.length)} mm` : `${n(it.length)} mm`);
+  return out;
+}
+
+/** Where it is, secondary: centre, normal, axis, direction, ends. */
+const PLACES: [string, string][] = [["center", "center"], ["normal", "normal"], ["axis", "axis"], ["direction", "direction"], ["start", "from"], ["end", "to"]];
+
+export function renderSelection(el: HTMLElement, infos: SelectInfo[], regions: SelectedRegion[] = [], measures?: Measures) {
   const items = infos.flatMap((i) => i.items);
   el.hidden = !items.length && !regions.length;
   if (el.hidden) return;
@@ -21,52 +31,51 @@ export function renderSelection(el: HTMLElement, infos: SelectInfo[], regions: S
   const regionCode = sketches.map((sk) => `regions(${sk}, ${regions.filter((r) => r.sketch === sk).map((r) => `(${num(r.at[0])}, ${num(r.at[1])})`).join(", ")})`);
   const regionTitle = regions.length ? `${regions.length === 1 ? "Region" : `${regions.length} regions`} of ${sketches.join(", ")}` : "";
 
-  // A chip: what is selected and its best selector; its size, position and the other selectors behind "details".
-  const head = document.createElement("div");
-  head.className = "head";
-  const title = document.createElement("div");
-  title.className = "title";
+  // What is selected
+  const title = div("title");
   const parts = !items.length ? "" : items.length === 1 ? `${cap(items[0].kind)} · ${items[0].type.toLowerCase()}` : summary(items);
   title.textContent = [regionTitle, parts].filter(Boolean).join(" + ");
-  head.append(title);
-  el.append(head);
-  const alts = document.createElement("div");
-  alts.className = "alts";
-  alts.hidden = true;
 
+  // Its measurements, first and largest
+  const big: string[] = [];
+  if (items.length === 1) big.push(...headline(items[0]));
+  if (measures?.distance !== undefined) big.push(`${n(measures.distance)} mm apart`);
+  if (measures?.angle !== undefined) big.push(`${n(measures.angle)}°`);
+  if (measures?.total_area !== undefined) big.push(`${n(measures.total_area)} mm² in all`);
+  if (measures?.total_length !== undefined) big.push(`${n(measures.total_length)} mm in all`);
+  const head = div("head");
+  head.append(title);
+  if (big.length) head.append(Object.assign(div("measure"), { textContent: big.join(" · ") }));
+  el.append(head);
+
+  // Where it is (one item)
   if (items.length === 1) {
-    const props = document.createElement("div");
-    props.className = "props";
-    for (const [key, label, unit] of PROPS) {
+    const where = div("props");
+    for (const [key, label] of PLACES) {
       if (items[0][key] === undefined) continue;
       const pair = document.createElement("span");
-      pair.append(Object.assign(span(label), { className: "k" }), Object.assign(span(fmt(items[0][key]) + (unit ? ` ${unit}` : "")), { className: "v" }));
-      props.append(pair);
+      pair.append(Object.assign(span(label), { className: "k" }), Object.assign(span(vec(items[0][key])), { className: "v" }));
+      where.append(pair);
     }
-    alts.append(props);
+    if (where.childElementCount) el.append(where);
   }
 
-  let altCount = 0;
-  for (const code of regionCode) head.append(selectorRow(code, null)); // shown first, in the chip
-  for (const info of infos) {
-    for (const [i, s] of info.selectors.entries()) {
-      const row = selectorRow(s.expr, s.fragile ? "position-based" : i === 0 ? "best" : null);
-      if (i === 0 && !head.querySelector(".sel")) head.append(row);
-      else { alts.append(row); altCount++; }
-    }
-  }
-  if (alts.childElementCount) {
-    const label = `details${altCount ? ` · ${altCount} more selector${altCount > 1 ? "s" : ""}` : ""}`;
-    const more = Object.assign(document.createElement("button"), { className: "more", textContent: label });
-    more.onclick = () => { alts.hidden = !alts.hidden; more.textContent = alts.hidden ? label : "less"; };
-    el.append(more, alts);
+  // The code to copy: selectors (the best first) and regions(...), behind "Code"
+  const code = div("code");
+  code.hidden = true;
+  for (const c of regionCode) code.append(selectorRow(c, null));
+  for (const info of infos) for (const [i, s] of info.selectors.entries()) code.append(selectorRow(s.expr, s.fragile ? "position-based" : i === 0 ? "best" : null));
+  if (code.childElementCount) {
+    const label = `Code · ${code.childElementCount}`;
+    const more = Object.assign(document.createElement("button"), { className: "more", textContent: `${label} ▸`, title: "The build123d code that selects this, to copy" });
+    more.onclick = () => { code.hidden = !code.hidden; more.textContent = `${label} ${code.hidden ? "▸" : "▾"}`; };
+    el.append(more, code);
   }
 }
 
 /** A row with code to copy (a selector, or a sketch's regions) and an optional tag. */
 function selectorRow(expr: string, label: string | null): HTMLElement {
-  const row = document.createElement("div");
-  row.className = "sel";
+  const row = div("sel");
   const code = document.createElement("code");
   code.textContent = expr;
   code.title = expr;
@@ -79,11 +88,12 @@ function selectorRow(expr: string, label: string | null): HTMLElement {
   return row;
 }
 
+const div = (cls: string) => Object.assign(document.createElement("div"), { className: cls });
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 const span = (t: string) => Object.assign(document.createElement("span"), { textContent: t });
 const tag = (t: string) => Object.assign(document.createElement("span"), { className: "tag", textContent: t });
 function summary(items: SelectedItem[]) {
-  const n = (k: string) => items.filter((i) => i.kind === k).length;
-  return [n("face") && `${n("face")} face${n("face") > 1 ? "s" : ""}`, n("edge") && `${n("edge")} edge${n("edge") > 1 ? "s" : ""}`]
+  const c = (k: string) => items.filter((i) => i.kind === k).length;
+  return [c("face") && `${c("face")} face${c("face") > 1 ? "s" : ""}`, c("edge") && `${c("edge")} edge${c("edge") > 1 ? "s" : ""}`]
     .filter(Boolean).join(" + ");
 }
