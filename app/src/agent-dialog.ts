@@ -1,4 +1,5 @@
 // "Agent" button and dialog: connection status, bridge download for this OS, and setup commands.
+import { browserName } from "./browser";
 import { localAccess, type AgentLink, type Agents } from "./agent";
 import { siteUrl } from "./site";
 
@@ -84,8 +85,8 @@ export function setupAgentDialog(dialog: HTMLDialogElement, button: HTMLButtonEl
       if (!note || a === "granted" || a === "none") return;
       note.hidden = false;
       note.textContent = a === "prompt"
-        ? "Chrome asks whether this site may access other apps and services on this device: allow it, so the page can reach the bridge on your computer."
-        : "Chrome is blocking this site from reaching apps on this device, so the page can't find the bridge. Allow it in the site settings (the icon left of the address bar), then reload the page.";
+        ? `${browserName()} asks whether this site may access other apps and services on this device: allow it, so the page can reach the bridge on your computer.`
+        : `${browserName()} is blocking this site from reaching apps on this device, so the page can't find the bridge. Allow it in the site settings (the icon left of the address bar), then reload the page.`;
     });
     dialog.querySelectorAll<HTMLButtonElement>("[data-copy]").forEach((b) => {
       b.onclick = () => navigator.clipboard.writeText(b.dataset.copy!).then(() => { b.textContent = "Copied"; });

@@ -4,7 +4,7 @@ The browser app: a static site (Vite + TypeScript). build123d runs in a Web Work
 
 ```bash
 npm install
-npm run dev          # http://localhost:5173 — open in Chrome or Edge
+npm run dev          # http://localhost:5173 — open in Chrome, Edge or Brave
 npm run build        # static files in dist/, deployable as-is (e.g. Vercel)
 npm test             # the quick test set, ~30 s (see Tests below)
 npm run test:all     # the complete set, as CI runs it

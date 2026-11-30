@@ -207,6 +207,20 @@ step("code and timeline: F2 renames a feature and its uses; the cursor in the co
   check((await code()) === before, "and Undo brings it back");
 });
 
+step("in Brave without its File System Access flag, the start page says how to turn it on", async () => {
+  const brave = await app.browser.newPage(); // as Brave is by default: navigator.brave, and no showDirectoryPicker
+  await brave.evaluateOnNewDocument(() => {
+    Object.defineProperty(navigator, "brave", { value: { isBrave: async () => true } });
+    delete window.showDirectoryPicker;
+    try { localStorage.removeItem("caad.last"); } catch { /* a fresh visit */ }
+  });
+  await brave.goto(app.url);
+  await brave.waitForSelector("#start:not([hidden]) [data-pick]", { timeout: 30_000 });
+  const pick = await brave.$eval("[data-pick]", (b) => ({ disabled: b.disabled, text: b.textContent }));
+  check(pick.disabled && /brave:\/\/flags\/#file-system-access-api/.test(pick.text), "Open a folder is off and says where Brave turns it on", pick.text);
+  await brave.close();
+});
+
 step("no native popups anywhere", () => {
   check(app.nativeDialogs.length === 0, "no alert, confirm or prompt", app.nativeDialogs);
 });
