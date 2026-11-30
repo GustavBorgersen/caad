@@ -17,6 +17,8 @@ const code = () => page.evaluate(() => window.caad.editor.text);
 const menuLabels = () => page.$$eval(".menu button.it .l", (b) => b.map((x) => x.textContent));
 const clickMenu = async (label) => { await page.waitForSelector(".menu button.it", { timeout: 10_000 }); return clickMenuNow(label); };
 const clickMenuNow = (label) => page.evaluate((l) => [...document.querySelectorAll(".menu button.it")].find((b) => b.querySelector(".l").textContent === l).click(), label);
+/** Right-click the empty view (its left edge) and choose a standard view. */
+const clickMenuNowAfterRightClick = async (label) => { const [x, y] = await canvasAt(0.04, 0.5); await page.mouse.click(x, y, { button: "right" }); await clickMenu(label); };
 const canvasAt = async (fx, fy) => { const b = await (await page.$("#view canvas")).boundingBox(); return [b.x + b.width * fx, b.y + b.height * fy]; };
 /** Wait for a camera move to end. */
 const still = () => page.waitForFunction(() => !window.caad.viewer.moving, { timeout: 15_000 });
@@ -80,6 +82,25 @@ step("right-click the empty view: standard views; the view cube turns with the c
   await still();
   const d = await camDir();
   check(d[2] < 0.99 && d[2] > 0.3, "a click on the cube's front edge turns the view towards it", d);
+});
+
+step("a left drag tumbles the view (Onshape-like): about the point under the pointer, and over the top", async () => {
+  await clickMenuNowAfterRightClick("Isometric");
+  await still();
+  // A point of the part under the pointer: the drag turns about it, so it stays under the pointer.
+  const [x, y] = await canvasAt(0.45, 0.55);
+  const hit = await page.evaluate(([cx, cy]) => { const v = window.caad.viewer; const h = v.raycast({ clientX: cx, clientY: cy }, [v.faces])[0]; return h && h.point.toArray(); }, [x, y]);
+  check(!!hit, "the drag starts on the part");
+  const onScreen = () => page.evaluate((p) => { const v = window.caad.viewer; const s = v.toScreen(new v.camera.position.constructor(...p)); const r = v.canvas.getBoundingClientRect(); return [r.left + s.x, r.top + s.y]; }, hit);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i++) await page.mouse.move(x + 12 * i, y + 30 * i);
+  const [sx, sy] = await onScreen();
+  check(Math.hypot(sx - x, sy - y) < 2, "the point the drag started on stays under the pointer: the pivot", { start: [x, y], now: [sx, sy] });
+  const up = await page.evaluate(() => window.caad.viewer.camera.up.toArray());
+  await page.mouse.up();
+  check(up[2] < 0, "a long drag down rolls the view over the top (no fixed up, unlike a turntable)", up);
+  check(await page.evaluate(() => window.caad.state.selection.length === 0), "a drag selects nothing");
 });
 
 step("parameters: a value in the panel changes that line of the code; Ctrl+Z and Ctrl+Y", async () => {

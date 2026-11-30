@@ -227,6 +227,7 @@ Each exists once and is reused (goal 7). The mock-ups show them all:
   - Dimensions are text with a halo in `--panel`, not boxes.
   - Points drawn on their own are rings; the origin is a dot with the X and Y axes.
 - **Planes** in `--plane`, and unused sketches in `--sk` (today's purple and blue would clash with the agent and the selection).
+- **Moving the view** (Onshape-like): a left drag tumbles freely about the point of the part (or a sketch region) under the pointer where the drag starts, else the view's centre, with no fixed up, so the view rolls over the top; a right drag pans; the wheel zooms. A left click without moving still selects.
 - **View cube:** top right, 64 px, on `--panel` at 70 % with a `--line` border. Clicking a face, edge or corner turns the camera there (250 ms; instant with *reduce motion*). <kbd>F</kbd> fits and <kbd>N</kbd> views normal to the selection (doc 09).
 
 ## What changes in the app (1.5e, 1.5f)

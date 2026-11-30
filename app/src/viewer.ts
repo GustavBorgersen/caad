@@ -97,6 +97,8 @@ export class Viewer {
     el.prepend(this.renderer.domElement);
     this.camera.up.set(0, 0, 1);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    // OrbitControls pans (right drag) and zooms (wheel); turning is our own (tumble, below), as in Onshape.
+    this.controls.enableRotate = false;
     this.controls.addEventListener("change", () => { this.onCameraChange(); for (const f of this.viewListeners) f(); this.render(); });
     onThemeChange(() => this.retheme());
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8090a0, 1.6));
@@ -613,12 +615,49 @@ export class Viewer {
     return null;
   }
 
+  /** Where a left drag turns the view about: the part (or a sketch region) under the pointer, else the view's centre. */
+  private pivotAt(ev: { clientX: number; clientY: number }): THREE.Vector3 {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.raycaster.setFromCamera(new THREE.Vector2(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1), this.camera);
+    const hit = this.raycaster.intersectObjects([...(this.faces ? [this.faces] : []), ...this.regionFills], false)[0];
+    return hit ? hit.point.clone() : this.controls.target.clone();
+  }
+
+  /**
+   * Tumble (Onshape-like): turn the camera about `pivot`, freely (no fixed up, so it rolls over the top), by a
+   * pointer move of (dx, dy) pixels: sideways about the screen's vertical axis, up and down about its horizontal one.
+   */
+  tumble(pivot: THREE.Vector3, dx: number, dy: number) {
+    const h = this.renderer.domElement.clientHeight || 1;
+    const k = (2 * Math.PI) / h; // a drag across the view's height turns a full circle, like OrbitControls did
+    const up = this.camera.up.clone().normalize();
+    const back = this.camera.position.clone().sub(this.controls.target).normalize(); // from the target to the camera
+    const right = up.clone().cross(back).normalize();
+    const screenUp = back.clone().cross(right).normalize();
+    const q = new THREE.Quaternion().setFromAxisAngle(screenUp, -dx * k).multiply(new THREE.Quaternion().setFromAxisAngle(right, -dy * k));
+    for (const p of [this.camera.position, this.controls.target]) p.sub(pivot).applyQuaternion(q).add(pivot);
+    this.camera.up.copy(screenUp.applyQuaternion(q));
+    this.camera.lookAt(this.controls.target);
+    this.controls.update(); // tells the view cube, the sketch editor and the renderer ("change")
+  }
+
   private bindPointer() {
     const canvas = this.renderer.domElement;
+    let turning: { pivot: THREE.Vector3 | null; x: number; y: number; x0: number; y0: number } | null = null; // a left drag: tumbling
     let down: { x: number; y: number } | null = null;
     let taken = false; // the tool took this drag
     canvas.addEventListener("pointermove", (ev) => {
       if (taken) { this.tool?.drag?.(ev); return; }
+      if (turning && ev.buttons & 1) { // past a few pixels a left press is a drag: tumble about what was under it
+        if (!turning.pivot) {
+          if (Math.hypot(ev.clientX - turning.x, ev.clientY - turning.y) <= 4) return;
+          turning.pivot = this.pivotAt({ clientX: turning.x0, clientY: turning.y0 }); // under the press
+          canvas.setPointerCapture(ev.pointerId);
+        }
+        this.tumble(turning.pivot, ev.clientX - turning.x, ev.clientY - turning.y);
+        turning.x = ev.clientX; turning.y = ev.clientY;
+        return;
+      }
       if (ev.buttons) return;
       if (this.tool) { this.tool.move(ev); return; }
       const hit = this.pick(ev);
@@ -642,9 +681,10 @@ export class Viewer {
         taken = true;
         this.controls.enabled = false;
         canvas.setPointerCapture(ev.pointerId);
-      }
+      } else if (ev.button === 0) turning = { pivot: null, x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY };
     }, { capture: true }); // before OrbitControls, so a taken drag doesn't orbit
     canvas.addEventListener("pointerup", (ev) => {
+      if (ev.button === 0) turning = null;
       if (taken) {
         taken = false;
         this.controls.enabled = true;
