@@ -2,6 +2,8 @@
 // kernel (sketch_action), which returns the sketch's new model; dragging solves in the page with PlaneGCS.
 // Done hands back the edited source. No grid snapping: the cursor snaps to existing points instead.
 import * as THREE from "three";
+import { Line2 } from "three/examples/jsm/lines/Line2.js";
+import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import gcsWasm from "@salusoft89/planegcs/dist/planegcs_dist/planegcs.wasm?url";
 import { loadSolver } from "./gcs-solve";
 import type { Kernel, SketchAction, SketchConstraint, SketchEntity, SketchModel, SketchStatement } from "./kernel";
@@ -36,11 +38,15 @@ const HINTS: Record<Tool, string> = {
 };
 // Colours from the theme's tokens (docs/10-visual-system.md: the same states as the 3D view and the panels).
 const colors = () => ({
-  free: token("--sk-free"), constrained: token("--sk"), construction: token("--cons"), selected: token("--accent"), hover: token("--hov-lo"),
+  free: token("--sk-free"), constrained: token("--sk"), construction: token("--cons"), selected: token("--accent"), hover: token("--accent"), halo: token("--sel-hi"), hoverHalo: token("--hov-hi"),
   conflict: token("--err"), preview: token("--pre-lo"), grid: token("--grid"), axis: token("--faint"), reference: token("--muted"),
   dimension: token("--dim"), xAxis: token("--axis-x"), yAxis: token("--axis-y"),
 });
 let COLOR = colors();
+// Line widths in pixels (wide lines: WebGL's own are always 1 px). A selection stands out by its width and a halo
+// under it as well as its colour (docs/10), since free geometry and the selection share a hue.
+// Hover looks like the selection, lighter: the accent colour on a fainter halo.
+const LINE_PX = 2, HOVER_PX = 3, SELECTED_PX = 3, HALO_PX = 9, HOVER_HALO_PX = 7, POINT_PX = 8, HALO_POINT_PX = 16;
 // Points made on their own (the point tool, and their mirrored or patterned copies) are drawn as rings, unlike
 // line ends, centres and reference points (the origin, a rectangle's centre).
 const OWN_POINTS = new Set(["point", "mirror", "linear_pattern", "circular_pattern"]);
@@ -157,13 +163,22 @@ export class Sketcher implements PointerTool {
   /** For tests: no kernel action running. */
   get idle(): boolean { return !this.busy; }
 
-  /** For tests: how many points are drawn as dots and as rings, and how many arrows the dimensions have. */
-  get drawing(): { dots: number; rings: number; arrows: number } {
+  /**
+   * For tests: how many points are drawn as dots and as rings, how many arrows the dimensions have, the widths of
+   * the lines (pixels), how many lines have a halo (selected) and how many points.
+   */
+  get drawing(): { dots: number; rings: number; arrows: number; widths: number[]; haloLines: number; haloPoints: number } {
     const count = (o?: THREE.Object3D) => (o as THREE.Mesh | undefined)?.geometry.getAttribute("position").count ?? 0;
-    const clouds = this.group.children.filter((o): o is THREE.Points => o instanceof THREE.Points);
+    const clouds = this.group.children.filter((o): o is THREE.Points => o instanceof THREE.Points && o.name !== "halo");
     const ringed = (p: THREE.Points) => !!(p.material as THREE.PointsMaterial).map;
     const arrows = this.dimGroup.children.filter((o) => o instanceof THREE.Mesh).reduce((n, m) => n + count(m) / 3, 0);
-    return { dots: count(clouds.find((p) => !ringed(p))), rings: count(clouds.find(ringed)), arrows };
+    const lines = this.group.children.filter((o): o is Line2 => o instanceof Line2);
+    return {
+      dots: count(clouds.find((p) => !ringed(p))), rings: count(clouds.find(ringed)), arrows,
+      widths: lines.filter((l) => !l.name.endsWith("halo")).map((l) => l.material.linewidth),
+      haloLines: lines.filter((l) => l.name === "halo").length,
+      haloPoints: count(this.group.children.find((o) => o instanceof THREE.Points && o.name === "halo")),
+    };
   }
 
   /** For tests: where a sketch point is on the screen (client coordinates). */
@@ -766,15 +781,31 @@ export class Sketcher implements PointerTool {
     return Array.from({ length: 49 }, (_, i) => polar(c, e.r!, a0 + ((a1 - a0) * i) / 48));
   }
 
-  private polyline(pts: XY[], color: number, dashed = false) {
-    const geo = new THREE.BufferGeometry().setFromPoints(pts.map(([x, y]) => new THREE.Vector3(x, y, 0)));
+  /** A line through `pts`, `width` pixels wide (dashed: construction geometry). */
+  private polyline(pts: XY[], color: number, dashed = false, width = LINE_PX) {
+    const geo = new LineGeometry();
+    geo.setPositions(pts.flatMap(([x, y]) => [x, y, 0]));
     const px = this.px();
-    const material = dashed
-      ? new THREE.LineDashedMaterial({ color, depthTest: false, dashSize: 4 * px, gapSize: 3 * px })
-      : new THREE.LineBasicMaterial({ color, depthTest: false });
-    const line = new THREE.Line(geo, material);
+    // transparent (at full opacity) like the grid, so the render order puts lines over it: three.js draws transparent
+    // objects after all opaque ones, whatever their order
+    const material = this.viewer.lineMaterial({ color, linewidth: width, depthTest: false, transparent: true, dashed, dashSize: 5 * px, gapSize: 4 * px });
+    const line = new Line2(geo, material);
     if (dashed) line.computeLineDistances();
+    line.renderOrder = 1;
     return line;
+  }
+
+  /** An entity's line: wider on a halo when hovered or selected (the grid draws first, then halos, then lines). */
+  private entityLine(e: SketchEntity) {
+    const selected = this.selected.has(e.id) || this.measuring.includes(e.id), hovered = !selected && this.hover === e.id;
+    const pts = this.outline(e);
+    if (selected || hovered) {
+      const halo = this.polyline(pts, selected ? COLOR.halo : COLOR.hoverHalo, false, selected ? HALO_PX : HOVER_HALO_PX);
+      halo.renderOrder = 0.5;
+      halo.name = selected ? "halo" : "hover-halo";
+      this.group.add(halo);
+    }
+    this.group.add(this.polyline(pts, this.color(e), e.construction, selected ? SELECTED_PX : hovered ? HOVER_PX : LINE_PX));
   }
 
   private redraw() {
@@ -782,18 +813,27 @@ export class Sketcher implements PointerTool {
     for (const c of [...this.group.children]) {
       if (c === this.gridGroup || c === this.dimGroup) continue;
       this.group.remove(c);
-      (c as THREE.Line).geometry.dispose();
+      const o = c as THREE.Mesh;
+      o.geometry.dispose();
+      (o.material as THREE.Material).dispose();
     }
-    const points: number[] = [], colors: number[] = [], rings: number[] = [], ringColors: number[] = [];
+    const points: number[] = [], colors: number[] = [], rings: number[] = [], ringColors: number[] = [], halos: number[] = [], haloColors: number[] = [];
+    const sel = new THREE.Color(COLOR.halo).toArray(), hov = new THREE.Color(COLOR.hoverHalo).toArray();
+    const halo = (id: string, x: number, y: number) => {
+      const s = this.selected.has(id) || this.measuring.includes(id);
+      if (s || this.hover === id) { halos.push(x, y, 0); haloColors.push(...(s ? sel : hov)); }
+    };
     for (const e of this.model.entities) {
       if (!this.drawn(e)) continue;
       if (e.kind === "point") {
         const own = this.ownPoint(e);
         (own ? rings : points).push(e.x!, e.y!, 0);
         (own ? ringColors : colors).push(...new THREE.Color(this.color(e)).toArray());
-      } else this.group.add(this.polyline(this.outline(e), this.color(e), e.construction));
+        halo(e.id, e.x!, e.y!);
+      } else this.entityLine(e);
     }
     const o = this.origin; // drawn as a dot: selectable for dimensions
+    halo(o.id, 0, 0);
     points.push(0, 0, 0);
     colors.push(...new THREE.Color(this.selected.has(o.id) || this.measuring.includes(o.id) ? COLOR.selected : this.hover === o.id ? COLOR.hover : COLOR.constrained).toArray());
     const s = this.cursor;
@@ -812,8 +852,14 @@ export class Sketcher implements PointerTool {
       points.push(s.at[0], s.at[1], 0);
       colors.push(...new THREE.Color(s.ref ? COLOR.selected : COLOR.preview).toArray());
     }
-    if (points.length) this.group.add(pointCloud(points, colors, 7));
-    if (rings.length) this.group.add(pointCloud(rings, ringColors, 11, ringTexture()));
+    if (halos.length) { // under the selected and hovered points
+      const cloud = pointCloud(halos, haloColors, HALO_POINT_PX, discTexture());
+      cloud.renderOrder = 2;
+      cloud.name = "halo";
+      this.group.add(cloud);
+    }
+    if (points.length) this.group.add(pointCloud(points, colors, POINT_PX));
+    if (rings.length) this.group.add(pointCloud(rings, ringColors, 12, ringTexture()));
     const pos = this.panel.querySelector(".cursor");
     if (pos) pos.textContent = s ? `x ${num(s.at[0])}   y ${num(s.at[1])}` : "";
     this.placeLabels();
@@ -1203,7 +1249,8 @@ function pointCloud(positions: number[], colors: number[], size: number, map?: T
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-  const dots = new THREE.Points(geo, new THREE.PointsMaterial({ size, sizeAttenuation: false, vertexColors: true, depthTest: false, ...(map && { map, alphaTest: 0.5 }) }));
+  // transparent (at full opacity) like the lines, so the render order puts points over them
+  const dots = new THREE.Points(geo, new THREE.PointsMaterial({ size, sizeAttenuation: false, vertexColors: true, depthTest: false, transparent: true, ...(map && { map, alphaTest: 0.5 }) }));
   dots.renderOrder = 3;
   return dots;
 }
@@ -1220,6 +1267,19 @@ function ringTexture(): THREE.Texture {
   g.arc(16, 16, 12, 0, 2 * Math.PI);
   g.stroke();
   return (ring = new THREE.CanvasTexture(canvas));
+}
+
+let disc: THREE.Texture | null = null;
+/** A filled circle, for the halo under selected points (white: the points' colours tint it). */
+function discTexture(): THREE.Texture {
+  if (disc) return disc;
+  const canvas = Object.assign(document.createElement("canvas"), { width: 32, height: 32 });
+  const g = canvas.getContext("2d")!;
+  g.fillStyle = "#fff";
+  g.beginPath();
+  g.arc(16, 16, 15, 0, 2 * Math.PI);
+  g.fill();
+  return (disc = new THREE.CanvasTexture(canvas));
 }
 
 function sub(a: XY, b: XY): XY { return [a[0] - b[0], a[1] - b[1]]; }

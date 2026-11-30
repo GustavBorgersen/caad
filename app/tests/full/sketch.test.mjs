@@ -118,6 +118,9 @@ step("a new sketch on Top: two clicks draw a rectangle; nothing is saved before 
 step("dimensions: lengths and distances from the origin, a conflict, Done and a cut", async () => {
   await tool("select");
   await clickAt(-3, -6); // the bottom side
+  const d = await drawing();
+  check(d.haloLines === 1 && d.widths.filter((w) => w === 3).length >= 1 && d.widths.filter((w) => w === 2).length >= 3,
+    "the selected line stands out: wider, on a halo; the others are 2 px wide", d);
   check((await page.$$eval("#sketch-panel button.option:not(.op)", (b) => b.map((x) => x.dataset.option))).join() === "horizontal,vertical,length",
     "a line offers horizontal, vertical, length", await page.$$eval("#sketch-panel button.option", (b) => b.map((x) => x.title).join(", ")));
   await option("length");

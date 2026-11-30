@@ -65,6 +65,14 @@ export class Viewer {
   private edgeVertices: [number, number][] = [];
   private marked: LineSegments2 | null = null; // wide lines for selected, hovered and highlighted edges
   private markedMaterial = new LineMaterial({ linewidth: MARKED_EDGE_PX, vertexColors: true, depthTest: true });
+  /** The view's size in CSS pixels, shared by every wide line (LineMaterial) here and in the sketch editor. */
+  readonly lineResolution = new THREE.Vector2(1, 1);
+  /** A wide line's material, in pixels, sized with the view. */
+  lineMaterial(params: ConstructorParameters<typeof LineMaterial>[0]): LineMaterial {
+    const m = new LineMaterial(params);
+    m.uniforms.resolution.value = this.lineResolution;
+    return m;
+  }
   private hovered: Pick | null = null;
   private agent: Pick[] = [];
   private faded = false;
@@ -80,6 +88,7 @@ export class Viewer {
   private viewListeners = new Set<() => void>();
 
   constructor(private el: HTMLElement) {
+    this.markedMaterial.uniforms.resolution.value = this.lineResolution;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); // transparent: the view's gradient shows through
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.renderer.setClearColor(0x000000, 0);
@@ -416,10 +425,10 @@ export class Viewer {
     this.scene.add(cam);
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld();
-    const res = this.markedMaterial.resolution.clone();
-    this.markedMaterial.resolution.set(width, height);
+    const res = this.lineResolution.clone();
+    this.lineResolution.set(width, height);
     this.offscreen.render(this.scene, cam);
-    this.markedMaterial.resolution.copy(res);
+    this.lineResolution.copy(res);
     this.scene.remove(cam);
     this.camera.add(this.sun);
     return this.offscreen.domElement.toDataURL("image/png").split(",")[1];
@@ -499,7 +508,7 @@ export class Viewer {
     const { clientWidth: w, clientHeight: h } = this.el;
     if (!w || !h) return;
     this.renderer.setSize(w, h);
-    this.markedMaterial.resolution.set(w, h);
+    this.lineResolution.set(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.render();
