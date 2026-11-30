@@ -7,6 +7,7 @@ import lock from "../kernel-lock.json";
 import { loadSolver } from "./gcs-solve";
 import { STUBS } from "./kernel-stubs";
 import { siteUrl } from "./site";
+import { checkVersion, versionedUrl } from "./version";
 
 export {}; // a module, so names don't clash with DOM globals
 
@@ -14,6 +15,13 @@ export {}; // a module, so names don't clash with DOM globals
 // kernel-lock.json), not from a CDN or PyPI: networks that filter third-party downloads broke the start.
 const KERNEL = siteUrl("kernel/");
 const PYODIDE = `${KERNEL}pyodide-${lock.pyodide}/`;
+
+/** One of CAAD's own files of this page's version (the kernel's Python), checked: a cache can't mix versions. */
+async function ownFile(path: string): Promise<string> {
+  const text = await (await download(versionedUrl(path))).text();
+  await checkVersion(path, text);
+  return text;
+}
 
 /** Fetch from our origin, with an error that says what was blocked (a proxy's answer is often not a 404). */
 async function download(url: string): Promise<Response> {
@@ -58,9 +66,9 @@ async function boot() {
   const wheels = await Promise.all(lock.wheels.map(async (w) => new Uint8Array(await (await download(KERNEL + "wheels/" + w.file)).arrayBuffer())));
   for (const bytes of wheels) py.unpackArchive(bytes, "zip", { extractDir: site });
   py.runPython(STUBS);
-  py.FS.writeFile(`${site}/caad.py`, await (await download(siteUrl("caad.py"))).text());
+  py.FS.writeFile(`${site}/caad.py`, await ownFile("caad.py"));
   setStatus(`Starting OpenCascade… (${seconds()} s)`);
-  py.runPython(await (await download(siteUrl("caad_kernel.py"))).text());
+  py.runPython(await ownFile("caad_kernel.py"));
   run = py.globals.get("run");
   postMessage({ type: "ready", seconds: Number(seconds()) });
   drain();

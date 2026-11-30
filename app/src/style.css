@@ -375,6 +375,7 @@ body.editing-feature #timeline, body.editing-feature #code, body.editing-feature
 /* --- Menus, popovers, the shortcut sheet ----------------------------------------------------------------- */
 .menu { position: fixed; z-index: 20; min-width: 220px; max-width: 320px; padding: 6px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: var(--fs-m); }
 .menu .h { padding: 4px 10px 6px; font-size: var(--fs-xs); color: var(--muted); letter-spacing: .04em; }
+.settings-menu .version { padding: 4px 10px 2px; font: var(--fs-xs) var(--mono); color: var(--muted); user-select: text; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 5px 4px; }
 .menu .it { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 10px; border: 0; border-radius: 7px; background: none; text-align: left; }
 .menu .it .i { width: 16px; height: 16px; color: var(--muted); }
