@@ -273,7 +273,8 @@ body.code-hidden #code, body.docked #code { display: none; }
 .panel-head { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); min-width: 0; }
 .panel-head .i { width: 16px; height: 16px; color: var(--muted); }
 .panel-head #file-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-.panel-head .lines { color: var(--muted); font-size: var(--fs-s); }
+.panel-head .lines { color: var(--muted); font-size: var(--fs-s); padding-right: 6px; }
+#code .panel-head { padding-left: 4px; gap: 4px; } /* the fold chevron at the pane's left edge, like the rail's at its right */
 #editor { flex: 1; min-height: 0; overflow: auto; }
 #editor .cm-editor { height: 100%; font-size: var(--fs-s); background: var(--panel); color: var(--text); }
 #editor .cm-scroller { font-family: var(--mono); line-height: 1.6; }

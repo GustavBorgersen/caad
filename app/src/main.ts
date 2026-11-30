@@ -1009,16 +1009,19 @@ mountToolbar($("commands"));
 function viewNormal() {
   const items = state.selection.flatMap((i) => i.items);
   const picks = viewer.selection.filter((p) => p.kind === "face");
-  if (items.length === 1 && items[0].type === "PLANE" && picks.length === 1) viewer.viewNormalToFace(picks[0].index);
-  else if (!sketcher.active) say("Select a flat face first, then N.");
+  if (sketcher.active) sketcher.viewNormal(); // sketching: straight at the sketch
+  else if (items.length === 1 && items[0].type === "PLANE" && picks.length === 1) viewer.viewNormalToFace(picks[0].index);
+  else say("Select a flat face first, then N.");
 }
 
 // Right-click in the view: the commands that fit what is under the pointer.
 viewer.onContext = (pick, ev) => {
   const at = { x: ev.clientX, y: ev.clientY };
-  if (sketcher.active) {
-    const sections = sketcher.menuSections(ev);
-    if (sections.length) menu(at, sections);
+  if (sketcher.active) { // what fits the sketch geometry under the pointer, and always the view
+    menu(at, [...sketcher.menuSections(ev), { header: "View", items: [
+      { label: "View normal to", icon: "target", key: "n", run: () => run("normal") },
+      { label: "Fit", icon: "fit", key: "f", run: () => run("fit") },
+    ] }]);
     return;
   }
   if (featureDialog.open) return;
@@ -1122,7 +1125,6 @@ $("toggle-code").innerHTML = `${icon("chevron")}<span>Code</span>`;
 $("toggle-code").onclick = () => showCode(true);
 $("close-code").innerHTML = icon("chevron");
 $("close-code").onclick = () => showCode(false);
-$("code-icon").innerHTML = icon("code");
 showCode(remember("caad.code") === "1"); // closed by default (docs/09)
 { // the code pane's width: drag its left edge; remembered
   const w = Number(remember("caad.codeWidth"));
