@@ -382,31 +382,39 @@ with BuildPart() as wedge:
 
   await tool("dimension");
   check(await uncovered(-4.33, 15), "the 30° label sits outside its arc: line1's middle is free (#12)");
-  await clickAt(-4.33, 15); // line1
-  const s = await screen(-4.33, 8);
-  await page.mouse.move(s.x, s.y);
-  check(await page.$$eval(".sketch-labels .dim.preview", (d) => d.map((x) => x.textContent).join()) === "8.66", "a line picked: its length previewed");
-  await clickAt(-4.33, 8); // beside it: the length
-  await page.waitForSelector(".sketch-labels .dim-input", { timeout: 10_000 });
+  const input = () => page.$eval(".sketch-labels .dim-input", (i) => ({ value: i.value, focused: document.activeElement === i, all: i.selectionStart === 0 && i.selectionEnd === i.value.length })).catch(() => null);
+  await clickAt(-4.33, 15); // line1: its length shows at once, ready to type
+  let v = await input();
+  check(v && v.value === "8.66" && v.focused && v.all, "a line picked: its length shows at once in a field, selected to type over", v);
   for (const [x, y] of [[20, 10], [-15, 0], [10, 25]]) { const m = await screen(x, y); await page.mouse.move(m.x, m.y); }
-  check(await page.evaluate(() => document.activeElement?.classList.contains("dim-input")), "the value being typed keeps its focus while the mouse moves");
+  check((await input())?.focused, "the value being typed keeps its focus while the mouse moves");
   await page.keyboard.type("12");
   await page.keyboard.press("Enter");
   await idle();
-  check((await sketchSrc()).includes("c.length(line1, 12)"), "the length typed: c.length(line1, 12)");
+  check((await sketchSrc()).includes("c.length(line1, 12)") && !(await input()), "typed and Enter: c.length(line1, 12), the field gone");
+  check(/Undo: length 12/.test(await page.$eval("#undo", (b) => b.title)), "one step to undo, named after it", await page.$eval("#undo", (b) => b.title));
   check(await uncovered(-6, 15), "line1's length label sits beside it too (#12)");
-  await clickAt(30, 0); // the bottom corners, right then left
+  await clickAt(30, 0); // the bottom corners, right then left: the second makes a distance
+  check(!(await input()), "one point: nothing to show yet");
   await clickAt(0, 0);
+  check((await input())?.focused, "two points: the field shows");
   const below = await screen(15, -5);
   await page.mouse.move(below.x, below.y);
-  const preview = await page.$$eval(".sketch-labels .dim.preview", (d) => d.map((x) => x.textContent));
-  check(preview.length === 1 && Math.abs(preview[0] - 30) < 0.05, `two points, the cursor below them: their horizontal distance previewed (${preview})`);
-  await clickAt(15, -5);
-  await page.waitForSelector(".sketch-labels .dim-input", { timeout: 10_000 });
-  await page.keyboard.press("Enter");
   await idle();
+  v = await input();
+  check(v && Math.abs(Number(v.value) - 30) < 0.05, `the cursor below them: their horizontal distance (${v?.value})`);
+  await clickAt(15, -5); // a click beside it adds it, horizontal (the mouse below the points)
   check(/c\.hdistance\(rect1\.corners\[0\], rect1\.corners\[1\], (29\.9\d*|30)\)/.test(await sketchSrc()) && (await model()).dof === 1,
     "placed, left to right: c.hdistance(rect1.corners[0], rect1.corners[1], ≈30); 1 degree of freedom left", (await sketchSrc()).match(/c\.hdistance.*/)?.[0]);
+  // Select first, then D: the same field for what is selected; Esc leaves it.
+  await tool("select");
+  await clickAt(30, 10); // the rectangle's right side
+  const before = await sketchSrc();
+  await page.keyboard.press("d");
+  v = await input();
+  check(v && Math.abs(Number(v.value) - 20) < 0.05 && v.focused, "a side selected, then D: its length shows, ready to type", v);
+  await page.keyboard.press("Escape");
+  check(!(await input()) && (await sketchSrc()) === before, "Esc: nothing added");
   await app.shot("sketch-8-dimension-tool.png");
 
   await tool("select");

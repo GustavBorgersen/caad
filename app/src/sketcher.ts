@@ -30,7 +30,7 @@ const HINTS: Record<Tool, string> = {
   circle: "Click the centre, then a point on the circle.",
   arc: "Click the centre, the start, then the end (counter-clockwise).",
   point: "Click to place a point (construction: a guide point, not a hole position).",
-  dimension: "Click a line, circle or arc, then beside it: its length, diameter or radius. Or click two of points, lines and circles: "
+  dimension: "Click a line, circle or arc: its value shows, ready to type; Enter or a click beside it adds it. Click a second point, line or circle first for a distance or angle: "
     + "the distance or angle between them (two points: place it above or below for a horizontal distance, left or right for a vertical one). "
     + "Then type its value.",
   trim: "Click the piece of a line, circle or arc to cut away: it goes up to the nearest crossings (with none, the whole curve).",
@@ -43,6 +43,8 @@ const colors = () => ({
   dimension: token("--dim"), xAxis: token("--axis-x"), yAxis: token("--axis-y"),
 });
 let COLOR = colors();
+/** `editing` while a new dimension's value is being typed (not yet a constraint). */
+const PENDING = "(new dimension)";
 // Line widths in pixels (wide lines: WebGL's own are always 1 px). A selection stands out by its width and a halo
 // under it as well as its colour (docs/10), since free geometry and the selection share a hue.
 // Hover looks like the selection, lighter: the accent colour on a fainter halo.
@@ -103,7 +105,8 @@ export class Sketcher implements PointerTool {
   private solver: ReturnType<typeof loadSolver> | null = null;
   private labels = document.createElement("div"); // dimension labels and constraint glyphs over the view
   private params: { name: string; value: number }[] = []; // the part's parameters, offered in dimensions
-  private editing: string | null = null; // the dimension whose expression is being typed
+  private editing: string | null = null; // the dimension whose expression is being typed; PENDING: a new one's
+  private typed = false; // a new dimension's value was typed (else it follows what is measured)
   private measuring: string[] = []; // dimension tool: what has been clicked
   private input = document.createElement("input"); // that expression (kept while the labels redraw)
 
@@ -115,10 +118,11 @@ export class Sketcher implements PointerTool {
     this.input.spellcheck = false;
     this.input.setAttribute("list", "sketch-params");
     this.input.onkeydown = (e) => {
-      if (e.key === "Enter") this.commitDimension();
-      else if (e.key === "Escape") { this.editing = null; this.placeLabels(); }
+      if (e.key === "Enter") { if (this.editing === PENDING) this.commitPending(); else this.commitDimension(); }
+      else if (e.key === "Escape") { if (this.editing === PENDING) this.measuring = []; this.editing = null; this.redraw(); }
       e.stopPropagation();
     };
+    this.input.oninput = () => { if (this.editing === PENDING) this.typed = true; };
     window.addEventListener("keydown", (e) => {
       if (!this.active || /^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement).tagName) || (e.target as HTMLElement).closest?.(".cm-editor, .menu")) return;
       if (e.key === "Escape") this.escape();
@@ -250,6 +254,7 @@ export class Sketcher implements PointerTool {
     if (!s) return null;
     to.push({ session: this.session, label: s.label });
     this.session = s.session;
+    if (this.editing === PENDING) this.measuring = []; // a new dimension being typed goes with the step
     this.editing = null;
     const ids = new Set([...this.model.entities.map((e) => e.id), ...this.model.constraints.map((c) => c.id)]);
     for (const id of [...this.selected]) if (!ids.has(id)) this.selected.delete(id);
@@ -432,21 +437,41 @@ export class Sketcher implements PointerTool {
   }
 
   /**
-   * Dimension tool: a click on something picks it (two at most); a click beside one line, circle or arc, or any
-   * click after two, makes the dimension previewed (measure) and opens its value.
+   * Dimension tool: a click on something picks it (two at most), and as soon as the picks make a dimension its
+   * value shows where its label goes, ready to type (pending). A click beside it, or Enter, adds it; a click on a
+   * second thing first makes it a distance or angle (between two points: horizontal or vertical by where the
+   * mouse is). One edit, so one undo.
    */
   private measureClick(at: XY) {
     const id = this.pick(at);
     if (this.measuring.length < 2 && id && !this.measuring.includes(id)) {
-      if (this.measuring.length === 1 && !this.measure([...this.measuring, id], at)) this.host.status("No dimension between those: pick points, lines, circles or arcs.");
-      else this.measuring.push(id);
-      this.redraw();
+      if (this.measuring.length === 1 && !this.measure([...this.measuring, id], at)) { this.host.status("No dimension between those: pick points, lines, circles or arcs."); return; }
+      this.measuring.push(id);
+      this.openPending();
       return;
     }
+    this.commitPending(at);
+  }
+
+  /** Show the value of what is picked, ready to type (when the picks make a dimension yet: one point doesn't). */
+  private openPending() {
+    if (!this.measure(this.measuring, this.cursor?.at ?? null)) { this.redraw(); return; }
+    if (this.editing !== PENDING) this.typed = false;
+    this.editing = PENDING;
+    this.redraw(); // places the input (placeLabels) with the measured value
+    this.input.focus();
+    this.input.select();
+  }
+
+  /** Add the pending dimension: the value typed, else what is measured; `at` chooses horizontal or vertical. */
+  private async commitPending(at: XY | null = this.cursor?.at ?? null) {
     const m = this.measuring.length ? this.measure(this.measuring, at) : null;
+    const expr = this.typed ? this.input.value.trim() : m ? num(m.value) : "";
     this.measuring = [];
-    if (!m) { this.redraw(); return; }
-    this.apply({ icon: "", title: "", dim: true, action: { op: "constrain", kind: m.kind, refs: m.refs.map((e) => e.ref!), value: num(m.value) } });
+    this.editing = null;
+    this.typed = false;
+    if (!m || !expr) { this.redraw(); return; }
+    await this.act([{ op: "constrain", kind: m.kind, refs: m.refs.map((e) => e.ref!), value: expr }]);
   }
 
   /**
@@ -496,7 +521,9 @@ export class Sketcher implements PointerTool {
     if (this.tool !== "dimension" || !this.measuring.length) return null;
     const at = this.cursor?.at ?? null;
     const h = this.hover;
-    if (this.measuring.length === 1 && h && h !== this.measuring[0]) {
+    // Picking a second thing to measure to (no value shown yet): preview the dimension it would make. Once a value
+    // shows, it is what Enter adds: what was picked only.
+    if (this.editing !== PENDING && this.measuring.length === 1 && h && h !== this.measuring[0]) {
       const m = this.measure([...this.measuring, h], at);
       if (m) return m;
     }
@@ -655,7 +682,7 @@ export class Sketcher implements PointerTool {
   private endChain() { this.chain = null; this.pending = []; this.redraw(); }
 
   private escape() {
-    if (this.measuring.length) { this.measuring = []; this.redraw(); }
+    if (this.measuring.length) { this.measuring = []; if (this.editing === PENDING) this.editing = null; this.redraw(); }
     else if (this.pending.length || this.chain) this.endChain();
     else if (this.tool !== "select") this.setTool("select");
     else if (this.selected.size) { this.selected.clear(); this.renderPanel(); this.redraw(); }
@@ -666,8 +693,17 @@ export class Sketcher implements PointerTool {
     this.tool = t;
     this.pending = [];
     this.measuring = [];
+    if (this.editing === PENDING) this.editing = null;
     this.chain = null;
     this.hover = null;
+    // Selected first, then D: the dimension of the selection, ready to type, as if it had been clicked.
+    if (t === "dimension" && this.selected.size >= 1 && this.selected.size <= 2 && this.measure([...this.selected], null)) {
+      this.measuring = [...this.selected];
+      this.selected.clear();
+      this.renderPanel();
+      this.openPending();
+      return;
+    }
     this.renderPanel();
     this.redraw();
   }
@@ -977,7 +1013,16 @@ export class Sketcher implements PointerTool {
     }
     const preview = this.measurePreview();
     const shape = preview && this.dimShape(preview.shape as SketchConstraint, px);
-    if (preview && shape) {
+    if (preview && shape && this.editing === PENDING) { // the new dimension's value, where its label goes, to type
+      for (const o of dimObjects(shape, COLOR.preview, px)) this.dimGroup.add(o);
+      if (!this.typed && this.input.value !== num(preview.value)) {
+        const all = document.activeElement === this.input && this.input.selectionStart === 0 && this.input.selectionEnd === this.input.value.length;
+        this.input.value = num(preview.value); // follows what is measured (horizontal or vertical as the mouse moves) until typed
+        if (all) this.input.select();
+      }
+      this.input.style.transform = placeDim(shape);
+      if (!this.input.isConnected) this.labels.append(this.input);
+    } else if (preview && shape) {
       for (const o of dimObjects(shape, COLOR.preview, px)) this.dimGroup.add(o);
       const el = document.createElement("div");
       el.className = "dim preview";
