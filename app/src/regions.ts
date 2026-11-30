@@ -2,10 +2,11 @@
 // the chosen ones in the sketch colour; a click toggles one (the dialog writes regions(sk1, ...)).
 import * as THREE from "three";
 import type { SketchRegion } from "./kernel";
+import { token } from "./theme";
 import type { PointerTool, Viewer } from "./viewer";
 
-const COLOR = 0x1f6feb; // the sketch colour
-const HOVER = 0xf0a040;
+// The same colours as faces and regions in the view (docs/10): chosen as selected, the one under the cursor as hovered.
+const colors = () => ({ chosen: token("--sel-hi"), hover: token("--hov-hi"), idle: token("--sk"), outline: token("--accent") });
 
 export class RegionPicker implements PointerTool {
   private group = new THREE.Group();
@@ -24,7 +25,7 @@ export class RegionPicker implements PointerTool {
       segs.push(...r.lines);
     });
     const outline = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(segs, 3)),
-      new THREE.LineBasicMaterial({ color: COLOR, depthTest: false }));
+      new THREE.LineBasicMaterial({ color: colors().outline, depthTest: false }));
     outline.renderOrder = 5;
     this.group.add(outline);
     this.paint();
@@ -32,10 +33,11 @@ export class RegionPicker implements PointerTool {
   }
 
   private paint() {
+    const c = colors();
     this.fills.forEach((f, i) => {
       const selected = this.regions[i].selected;
-      f.material.color.set(i === this.hovered ? HOVER : COLOR);
-      f.material.opacity = i === this.hovered ? 0.45 : selected ? 0.4 : 0.06;
+      f.material.color.set(i === this.hovered ? c.hover : selected ? c.chosen : c.idle);
+      f.material.opacity = i === this.hovered ? 0.45 : selected ? 0.55 : 0.06;
     });
     this.viewer.render();
   }

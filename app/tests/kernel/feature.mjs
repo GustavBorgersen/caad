@@ -174,6 +174,17 @@ with BuildPart() as p:
     run1 = call("run", named, "part.py", 1);
     check(JSON.stringify(run1.sketches.map((x) => x.name)) === '["sk1","loose"]', "rolled back before their extrudes, both are drawn again");
     check(call("run", bracket, "bracket.py").sketches.length === 0 && call("run", bracket, "bracket.py", 0).sketches[0]?.name === "base", "the bracket's base sketch shows when rolled back to it");
+    // A constrained sketch's outline is every line drawn, with its regions to select (#2 from testing).
+    const sk = (body) => `from build123d import *\nfrom caad import Constrained\n\nwith BuildPart() as p:\n    with BuildSketch(Plane.XY.offset(5), mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n${body.map((l) => "            " + l + "\n").join("")}`;
+    let o = call("run", sk(["rect1 = c.rectangle((0, 0), (20, 10))", "line1 = c.line((10, 0), (10, 10))", "c.on(line1.start, rect1.bottom)", "c.on(line1.end, rect1.top)"]), "part.py").sketches[0];
+    check(o.edges.length === 5 && o.regions.length === 2, "a rectangle split by a line: the line is drawn too, and the two halves are regions", { edges: o.edges.length, regions: o.regions.length });
+    const ats = o.regions.map((r) => r.at).sort((a, b) => a[0] - b[0]);
+    check(ats[0][0] < 10 && ats[1][0] > 10 && o.regions.every((r) => r.triangles.length >= 9 && r.triangles.filter((_, i) => i % 3 === 2).every((z) => Math.abs(z - 5) < 1e-9)),
+      "each region: a point inside it (in the sketch's coordinates) and its triangles on the sketch's plane (z = 5)", ats);
+    o = call("run", sk(["r1 = c.rectangle((0, 0), (10, 10))", "r2 = c.rectangle((5, 5), (15, 15))"]), "part.py").sketches[0];
+    check(o.edges.length === 8 && o.regions.length === 3, "two overlapping rectangles: all eight lines, three regions", { edges: o.edges.length, regions: o.regions.length });
+    o = call("run", sk(["line1 = c.polyline((0, 0), (20, 0), (20, 10), (0, 10.5))"]), "part.py").sketches[0];
+    check(o?.edges.length === 3 && o.regions.length === 0, "lines that close no area still show (they were invisible), without regions", o && { edges: o.edges.length });
   });
 
   test("renaming features: the name and every later use of it, nothing else (docs/09)", () => {

@@ -21,7 +21,9 @@ export interface PointerTool {
   up?(ev: PointerEvent): void;
 }
 
-export type Pick = { kind: "face" | "edge"; index: number; type: string; point: [number, number, number] };
+/** A face or edge of the part, or a region of a sketch no feature uses yet (`sketch`, and `at`: a point inside it in
+ * the sketch's own coordinates, for regions(sk1, ...)). */
+export type Pick = { kind: "face" | "edge" | "region"; index: number; type: string; point: [number, number, number]; sketch?: string; at?: [number, number] };
 
 // Colours come from the theme's tokens (docs/10-visual-system.md), read again when the theme changes.
 const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THREE.Color(b), t);
@@ -167,20 +169,44 @@ export class Viewer {
   }
 
   /** Set the selection from face/edge indices (e.g. restored after a rebuild) without firing onSelect. */
-  setSelection(items: { kind: "face" | "edge"; index: number }[]) {
-    if (!this.data) return;
+  /** Select faces and edges of the part; `keepRegions`: the selected sketch regions stay selected too. */
+  setSelection(items: { kind: "face" | "edge"; index: number }[], keepRegions = false) {
     const d = this.data;
-    this.selection = items
+    const regions = keepRegions ? this.selection.filter((p) => p.kind === "region") : [];
+    this.selection = [...(d ? items
       .filter((i) => i.index < (i.kind === "face" ? d.faces.length : d.edges.length))
-      .map((i) => ({ ...i, type: i.kind === "face" ? d.face_types[i.index] : d.edges[i.index].type, point: [0, 0, 0] }));
+      .map((i): Pick => ({ ...i, type: i.kind === "face" ? d.face_types[i.index] : d.edges[i.index].type, point: [0, 0, 0] })) : []), ...regions];
     this.recolor();
     this.render();
+  }
+
+  /** Select exactly these picks (faces, edges or sketch regions). */
+  selectPicks(picks: Pick[]) {
+    this.selection = picks;
+    this.recolor();
+    this.render();
+  }
+
+  /** For tests: where region `i` of the sketches is on the page (the middle of its first triangle, client coordinates). */
+  regionScreen(i: number): { x: number; y: number } | null {
+    const t = this.regionFills[i]?.geometry.getAttribute("position");
+    if (!t) return null;
+    const p = this.toScreen(new THREE.Vector3((t.getX(0) + t.getX(1) + t.getX(2)) / 3, (t.getY(0) + t.getY(1) + t.getY(2)) / 3, (t.getZ(0) + t.getZ(1) + t.getZ(2)) / 3));
+    const r = this.canvas.getBoundingClientRect();
+    return { x: r.left + p.x, y: r.top + p.y };
+  }
+
+  /** The selected regions of sketches, in the order they were picked. */
+  get selectedRegions(): { sketch: string; at: [number, number] }[] {
+    return this.selection.filter((p) => p.kind === "region").map((p) => ({ sketch: p.sketch!, at: p.at! }));
   }
 
   /** Highlight geometry on behalf of the agent (shown in blue until the user clicks). */
   highlight(picks: Pick[]) { this.agent = picks; this.recolor(); this.render(); }
 
-  private sketchLines: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial> | null = null;
+  private sketchLines: LineSegments2 | null = null;
+  /** The regions of the sketches no feature uses yet: a faint fill each, to pick (select, then extrude). */
+  private regionFills: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[] = [];
   private planes: THREE.Group | null = null;
   private sketchPoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial> | null = null;
 
@@ -190,13 +216,31 @@ export class Viewer {
 
   setSketches(sketches: SketchOutline[], fit: boolean) {
     this.lastSketches = sketches;
-    for (const obj of [this.sketchLines, this.sketchPoints]) {
+    for (const obj of [this.sketchLines, this.sketchPoints, ...this.regionFills]) {
       if (!obj) continue;
       this.scene.remove(obj);
       obj.geometry.dispose();
       obj.material.dispose();
     }
     this.sketchLines = this.sketchPoints = null;
+    this.regionFills = [];
+    for (const s of sketches) for (const r of s.regions ?? []) {
+      const fill = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(r.triangles, 3)),
+        new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
+      fill.renderOrder = 2; // on top of the part (a sketch often lies on it), under the sketch's lines
+      fill.userData = { sketch: s.name, at: r.at, index: this.regionFills.length };
+      this.regionFills.push(fill);
+      this.scene.add(fill);
+    }
+    // The selected regions after a rebuild: the same sketch's region at the same point, else no longer selected.
+    const near = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6;
+    this.selection = this.selection.flatMap((p) => {
+      if (p.kind !== "region") return [p];
+      const f = this.regionFills.find((x) => x.userData.sketch === p.sketch && near(x.userData.at, p.at!));
+      return f ? [{ ...p, index: f.userData.index }] : [];
+    });
+    if (this.hovered?.kind === "region") this.hovered = null;
+    this.paintRegions();
     const dots = sketches.flatMap((s) => s.points ?? []);
     if (dots.length) { // drawn points (where holes can go)
       const geo = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(dots, 3));
@@ -209,8 +253,8 @@ export class Viewer {
     if (segs.length) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(segs), 3));
-      // Drawn on top of the part: a sketch often lies on or inside it.
-      this.sketchLines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: COLORS.sketch, depthTest: false }));
+      // Drawn on top of the part (a sketch often lies on or inside it), 2 px wide like in the sketch editor.
+      this.sketchLines = new LineSegments2(new LineSegmentsGeometry().setPositions(segs), this.lineMaterial({ color: COLORS.sketch, linewidth: 2, depthTest: false, transparent: true }));
       this.sketchLines.renderOrder = 3;
       this.scene.add(this.sketchLines);
       if (fit) {
@@ -532,10 +576,16 @@ export class Viewer {
   }
 
   private pickAt(ev: PointerEvent, edgesOnly: boolean): Pick | null {
-    if (!this.faces || !this.edges || !this.data) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
+    // A sketch's regions come first: they are drawn over the part, and a sketch on a face is there to be extruded.
+    const region = edgesOnly ? undefined : this.raycaster.intersectObjects(this.regionFills, false)[0];
+    if (region) {
+      const u = region.object.userData;
+      return { kind: "region", index: u.index, type: "region", sketch: u.sketch, at: u.at, point: [region.point.x, region.point.y, region.point.z] };
+    }
+    if (!this.faces || !this.edges || !this.data) return null;
     const faceHit = edgesOnly ? undefined : this.raycaster.intersectObject(this.faces)[0];
     // Edge pick tolerance: a few pixels, converted to world units at the target distance.
     const dist = faceHit?.distance ?? this.camera.position.distanceTo(this.controls.target);
@@ -608,7 +658,18 @@ export class Viewer {
     });
   }
 
+  /** The regions' fills: faint, hovered or selected (the same colours as faces). */
+  private paintRegions() {
+    for (const f of this.regionFills) {
+      const i = f.userData.index;
+      const state = this.selection.some((p) => p.kind === "region" && p.index === i) ? "selected" : this.hovered?.kind === "region" && this.hovered.index === i ? "hover" : "";
+      f.material.color.copy(state === "selected" ? COLORS.faceSelected : state === "hover" ? COLORS.faceHover : new THREE.Color(COLORS.sketch));
+      f.material.opacity = state === "selected" ? 0.55 : state === "hover" ? 0.45 : 0.06;
+    }
+  }
+
   private recolor() {
+    this.paintRegions();
     if (!this.faces || !this.edges) return;
     const fc = this.faces.geometry.getAttribute("color") as THREE.BufferAttribute;
     const ec = this.edges.geometry.getAttribute("color") as THREE.BufferAttribute;
@@ -618,7 +679,7 @@ export class Viewer {
     this.faceVertices.forEach((r, f) => paint(fc, r, this.faded ? COLORS.faceFaded : this.fresh.has(f) ? COLORS.facePreview : COLORS.face));
     this.edgeVertices.forEach((r) => paint(ec, r, this.faded ? COLORS.edgeFaded : COLORS.edge));
     const mark = (p: Pick, face: THREE.Color, edge: THREE.Color) =>
-      p.kind === "face" ? paint(fc, this.faceVertices[p.index], face) : paint(ec, this.edgeVertices[p.index], edge);
+      p.kind === "face" ? paint(fc, this.faceVertices[p.index], face) : p.kind === "edge" ? paint(ec, this.edgeVertices[p.index], edge) : undefined;
     for (const p of this.agent) mark(p, COLORS.faceAgent, COLORS.edgeAgent);
     if (this.hovered) mark(this.hovered, COLORS.faceHover, COLORS.edgeHover);
     for (const p of this.selection) mark(p, COLORS.faceSelected, COLORS.edgeSelected);
