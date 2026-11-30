@@ -358,9 +358,11 @@ def _feature_info(stmt, src, planes=()):
     return info
 
 
-# Plane features: `pl1 = <base>[.offset(d)][.rotated((x, y, z))]` in the part block, a plane to sketch or mirror on.
+# Plane features: `pl1 = <base>[.offset(d)][.rotated((x, y, z))]` in the part block, a plane to sketch or mirror on,
+# its X and/or Y reversed by caad's flip() around all of it: `pl1 = flip(Plane.XY.offset(10), x=True)`.
 # The base is Plane.XY (or any Plane.<name>), Plane(<flat face>) or an earlier plane feature.
-_PLANE_PARTS = ("base", "offset", "rx", "ry", "rz")
+_PLANE_PARTS = ("base", "offset", "rx", "ry", "rz", "fx", "fy")
+_FLIP_NOTE = "Reversing X or Y alone also turns the plane to face the other way (its normal is X × Y); both: a half turn."
 _PLANE_FIELDS = [
     {"name": "base", "label": "On", "type": "choice", "pick": "face", "template": "Plane({})",
      "options": _choices(("Plane.XY", "XY (top)"), ("Plane.XZ", "XZ (front)"), ("Plane.YZ", "YZ (right)"))},
@@ -368,6 +370,8 @@ _PLANE_FIELDS = [
     {"name": "rx", "label": "Tilt about x", "type": "number"},
     {"name": "ry", "label": "Tilt about y", "type": "number"},
     {"name": "rz", "label": "Turn about normal", "type": "number"},
+    {"name": "fx", "label": "Reverse X", "type": "bool", "note": _FLIP_NOTE},
+    {"name": "fy", "label": "Reverse Y", "type": "bool", "note": _FLIP_NOTE},
 ]
 
 
@@ -383,6 +387,17 @@ def _plane_parts(node, src, planes=()):
     expression isn't one (see _PLANE_FIELDS)."""
     parts = dict.fromkeys(_PLANE_PARTS)
     seg = lambda n: ast.get_source_segment(src, n)  # noqa: E731
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "flip":  # flip(<plane>, x=…, y=…)
+        if len(node.args) != 1 or isinstance(node.args[0], ast.Starred) or any(k.arg not in ("x", "y") for k in node.keywords):
+            return None
+        for k in node.keywords:
+            if not (isinstance(k.value, ast.Constant) and isinstance(k.value.value, bool)):
+                return None
+            parts["fx" if k.arg == "x" else "fy"] = "True" if k.value.value else None
+        inner = _plane_parts(node.args[0], src, planes)
+        if inner is None or inner["fx"] or inner["fy"]:
+            return None
+        return {**inner, "fx": parts["fx"], "fy": parts["fy"]}
 
     def method(n, name):
         return (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == name
@@ -420,7 +435,8 @@ def _plane_expr(parts):
         out += f".offset({parts['offset']})"
     if any(parts.get(k) for k in ("rx", "ry", "rz")):
         out += ".rotated((" + ", ".join(parts.get(k) or "0" for k in ("rx", "ry", "rz")) + "))"
-    return out
+    flips = [f"{a}=True" for a, k in (("x", "fx"), ("y", "fy")) if parts.get(k) == "True"]
+    return f"flip({out}, {', '.join(flips)})" if flips else out
 
 
 def _plane_label(name, parts):
@@ -432,6 +448,9 @@ def _plane_label(name, parts):
     for k, about in (("rx", "about x"), ("ry", "about y"), ("rz", "about its normal")):
         if parts[k]:
             bits.append(f"{_deg(parts[k])} {about}")
+    flipped = [a for a, k in (("X", "fx"), ("Y", "fy")) if parts.get(k) == "True"]
+    if flipped:
+        bits.append(f"{' and '.join(flipped)} reversed")
     return ", ".join(bits)
 
 
@@ -473,6 +492,8 @@ def _patch_plane(src, index, stmt, name, expr):
         if not on or on["base"] != expr:
             raise ValueError("A plane is on XY, XZ, YZ, a flat face (Plane(face)) or an earlier plane; "
                              "its offset and rotation are fields of their own.")
+    elif name in ("fx", "fy"):
+        expr = "True" if expr == "True" else None  # unticked: not written
     elif expr is not None and _is_zero(expr):
         expr = None
     parts[name] = expr
@@ -488,7 +509,7 @@ def _read_plane(src, index, feats, stmt, out):
     out["call"] = "Plane"
     out["fields"] = []
     for f in _PLANE_FIELDS:
-        f = dict(f, pseudo=True, required=f["name"] == "base", default=None if f["name"] == "base" else "0", expr=parts[f["name"]])
+        f = dict(f, pseudo=True, required=f["name"] == "base", default=None if f["name"] in ("base", "fx", "fy") else "0", expr=parts[f["name"]])
         if f["name"] == "base":
             f["options"] = f["options"] + [{"expr": n, "label": n} for n in planes]
         f.update(_evaluate(f["expr"], env) if f["expr"] is not None else {"value": None, "error": None})
@@ -519,7 +540,7 @@ def _axis_options(src, feats, env, first=None):
 
 
 def _ensure_caad_imports(src):
-    """Source importing caad's axis(), points() and regions() if calls use them and the file doesn't define them otherwise."""
+    """Source importing caad's axis(), flip(), points() and regions() if calls use them and the file doesn't define them otherwise."""
     tree = ast.parse(src)
     bound = set()
     for n in ast.walk(tree):
@@ -530,7 +551,7 @@ def _ensure_caad_imports(src):
         elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
             bound.add(n.id)
     called = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-    for name in ("axis", "points", "regions"):
+    for name in ("axis", "flip", "points", "regions"):
         if name in called and name not in bound:
             src = _ensure_import(src, "caad", name)
     return src
@@ -608,7 +629,7 @@ def _evaluate(expr, env):
         import caad
         # caad's helpers, which writing the feature imports when it uses them (_ensure_caad_imports): a new
         # extrude of selected regions shows its value before the file imports regions()
-        env = {**{k: getattr(caad, k) for k in ("axis", "points", "regions")}, **env}
+        env = {**{k: getattr(caad, k) for k in ("axis", "flip", "points", "regions")}, **env}
         return {"value": _describe_value(eval(expr, env)), "error": None}
     except Exception as e:  # noqa: BLE001 - shown in the dialog
         return {"value": None, "error": f"{type(e).__name__}: {e}"}
@@ -973,7 +994,7 @@ def insert_feature(src, after, kind, params):
     elif kind == "plane":
         feats = analyze(src)["features"]
         planes = _plane_names(feats if after is None else feats[:after + 1])
-        parts = {k: v.strip() if isinstance(v, str) and v.strip() and not (k != "base" and _is_zero(v)) else None
+        parts = {k: v.strip() if isinstance(v, str) and v.strip() and not (k != "base" and _is_zero(v)) and v.strip() != "False" else None
                  for k, v in ((k, params.get(k)) for k in _PLANE_PARTS)}
         base = parts["base"] or "Plane.XY"
         on = _plane_parts(ast.parse(base, mode="eval").body, base, planes) if _parses(base) else None

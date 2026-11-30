@@ -312,6 +312,21 @@ step("select a sketch's regions in the view first (Shift for more), then Extrude
   check(Math.abs((await volume()) - 2 * 100 * 10) < 0.01 && /extrude\(regions\(sk1, /.test(await code()), "the two outer thirds are extruded, not the middle one", await volume());
 });
 
+step("+ Plane with Reverse X: flip(..., x=True), the note saying the normal follows", async () => {
+  await open("caad-examples/parts/flipped.py", `from build123d import *\n\nwith BuildPart() as block:\n    Box(20, 20, 10)\n`);
+  await addAtBar("+ Plane");
+  await panelOpen();
+  const note = () => page.$$eval("#feature-panel .note", (n) => n.map((x) => x.textContent).join());
+  check(!/normal is X × Y/.test(await note()), "no note while nothing is reversed");
+  await page.click('#feature-panel [data-field="fx"] input');
+  await page.waitForFunction(() => /normal is X × Y/.test(document.getElementById("feature-panel").textContent), { timeout: 10_000 });
+  await page.waitForFunction(() => window.caad.state.result.preview && window.caad.state.result.planes.length === 1, { timeout: 30_000 });
+  await ok();
+  const src = await code();
+  check(src.includes("from caad import flip") && /\n    pl1 = flip\(Plane\.XY\.offset\(10\), x=True\)\n/.test(src), "Reverse X ticked: pl1 = flip(Plane.XY.offset(10), x=True)", src);
+  check(await page.evaluate(() => window.caad.state.result.timeline.features.at(-1).label.endsWith("X reversed")), "the timeline says so");
+});
+
 step("+ Plane on the selected top face, offset; ✎ Sketch on it; it hides once used", async () => {
   await open("caad-examples/parts/planes.py", `from build123d import *\n\nwith BuildPart() as block:\n    Box(20, 20, 10)\n`);
   await addAtBar("+ Plane");
