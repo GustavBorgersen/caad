@@ -136,6 +136,6 @@ Constraints that hold for every direction: no UI framework (plain TypeScript and
 | :-- | :-- |
 | **Command palette** (<kbd>Ctrl</kbd>+<kbd>K</kbd>) | Not now: it would be one more way to do things (goal 7). The <kbd>?</kbd> sheet and tooltips cover discovery; reconsider when the command list grows |
 | **Customisable shortcuts** | Not now |
-| **Touch and small screens** | Out of scope; desktop Chrome and Edge, as today |
+| **Touch and small screens** | Out of scope; desktop Chrome, Edge and Brave (Brave with its File System Access flag on for folders) |
 | **Reformatting existing code** | Never automatic; new code gets the blank lines |
 | **Theme default** | Follow the system; a toggle in settings overrides it |

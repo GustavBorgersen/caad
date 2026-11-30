@@ -19,7 +19,7 @@ A browser CAD program for build123d (static site) plus a small agent bridge. Doc
 
 ```bash
 cd app && npm install
-npm run dev -- --host 127.0.0.1   # http://127.0.0.1:5173 (Chrome/Edge); kernel takes ~30-60 s to load
+npm run dev -- --host 127.0.0.1   # http://127.0.0.1:5173 (Chrome, Edge or Brave); kernel takes ~30-60 s to load
 npm run build                     # type-check + static build into app/dist
 npm run build:bridge              # Go via mise (bridge/mise.toml): all OS binaries into app/public/bridge (git-ignored)
 npm test                          # quick set, ~30 s: kernel tests in Node + UI smoke test (CHROME=/path, default /usr/bin/chromium)

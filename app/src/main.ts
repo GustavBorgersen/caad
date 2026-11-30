@@ -13,6 +13,7 @@ import { canOpenFolders, canReopen, examples, forgetFolder, indexWorkspace, open
 import { RegionPicker } from "./regions";
 import { renderSelection } from "./selection";
 import { newPartSource, num } from "./sketch-code";
+import { folderProblem } from "./browser";
 import { Sketcher, TOOLS } from "./sketcher";
 import { setTheme, themeChoice, type ThemeChoice } from "./theme";
 import { focusedFeature, markCursor, renderTimeline, type AddKind } from "./timeline";
@@ -340,7 +341,8 @@ async function switchWorkspace(c: { recent?: Recent; examples?: true; pick?: tru
       if (ws) await setWorkspace(ws, c.recent.handle);
       else say(`The browser didn't allow CAAD to use ${c.recent.name}.`, true);
     } else if (c.pick) {
-      if (!canOpenFolders()) { say(isSecureContext ? "Opening folders needs Chrome or Edge (File System Access API)." : "Opening folders needs the page over https:// (or on localhost).", true); return; }
+      const problem = folderProblem();
+      if (problem) { say(problem, true); return; }
       const { workspace, handle } = await openFolder();
       await setWorkspace(workspace, handle);
     }
@@ -1170,7 +1172,7 @@ async function showStart() {
   const el = $("start");
   el.innerHTML = `<div class="drop"></div><div class="welcome"><h1>Welcome to CAAD</h1><p>Parts are build123d code in a folder on your computer. Pick where to work:</p>
     <div class="choices"><button class="choice primary" data-pick${canOpenFolders() ? "" : " disabled"}>${icon("folderOpen")}<b>Open a folder</b><span>${canOpenFolders()
-      ? "A folder with CAAD projects, a single project, or any folder to start one in. You can also drop a folder here." : "Opening folders needs Chrome or Edge, over https:// or on localhost."}</span></button>
+      ? "A folder with CAAD projects, a single project, or any folder to start one in. You can also drop a folder here." : esc(folderProblem() ?? "")}</span></button>
     <button class="choice" data-examples>${icon("lock")}<b>Explore the examples</b><span>Bundled parts to look at and change. Edits stay in the page.</span></button></div>
     ${recents.length ? `<div class="recent"><div class="h">Recent</div>${recents.map((r, i) => `<button data-recent="${i}">${icon("folder")}<b>${esc(r.name)}</b>${r.projects ? `<small>${r.projects} project${r.projects === 1 ? "" : "s"}</small>` : ""}<span class="go">Reconnect</span></button>`).join("")}</div>` : ""}</div>`;
   el.hidden = false;

@@ -13,7 +13,8 @@ No server-side code, database or build step is needed. To update, replace the fo
 
 - **HTTPS.** Browsers only allow *Open folder* (the File System Access API) on `https://` pages or on
   `localhost`. Over plain `http://` the page works, but only with the bundled examples.
-- **Chrome or Edge** (for *Open folder*).
+- **Chrome, Edge or Brave** (for *Open folder*, the File System Access API). Brave turns it off by default:
+  people turn it on at `brave://flags/#file-system-access-api` (Enabled, then relaunch Brave). The page says so.
 - **MIME types.** The server must send JavaScript modules as JavaScript, or the kernel can't start:
 
   | Extension | Content-Type |

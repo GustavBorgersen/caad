@@ -1,4 +1,4 @@
-// The folder you open is a workspace: a local folder (File System Access API, Chrome/Edge) or the bundled
+// The folder you open is a workspace: a local folder (File System Access API: Chrome, Edge, Brave with its flag on) or the bundled
 // examples (in memory, so the site works without opening anything). Projects are folders in it with a
 // pyproject.toml that has a [tool.caad] table; each has parts/, assemblies/, exports/, print/ (docs/07).
 
