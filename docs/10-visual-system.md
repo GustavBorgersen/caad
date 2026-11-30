@@ -44,7 +44,7 @@ The mock-ups stay as the reference until 1.5e has moved their tokens into the ap
 ```
 
 - **Top bar:**
-  - On the left: the name, then the open project and part. Clicking them opens the Files tab.
+  - On the left: the name, then the open project and part. Clicking them opens a menu of the workspace's parts (the open project's first, the open part marked) to switch to, and *All files*, which opens the Files tab.
   - Then the mode's commands in one group, as icon and label buttons. A mode's primary action (*Finish* in a sketch) closes the group, filled with the accent colour.
   - On the right: undo and redo, the agent's status (a dot and its name), the code toggle and settings (theme).
   - Nothing else: build times go into the status line's tooltip.
