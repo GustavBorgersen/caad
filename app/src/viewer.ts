@@ -517,6 +517,14 @@ export class Viewer {
   }
 
   /** Look straight at a sketch plane (its normal towards the viewer, its Y axis up). */
+  /** Turn to look straight at a plane (the sketch's), its Y up; the zoom stays and the centre moves onto the plane. */
+  viewNormalToPlane(plane: SketchPlane) {
+    const o = new THREE.Vector3(...plane.origin), z = new THREE.Vector3(...plane.z);
+    const target = this.controls.target.clone();
+    target.addScaledVector(z, -target.clone().sub(o).dot(z)); // the view's centre, onto the plane
+    this.moveCamera(target, z, new THREE.Vector3(...plane.y), this.camera.position.distanceTo(this.controls.target));
+  }
+
   lookAtPlane(plane: SketchPlane, size: number) {
     const o = new THREE.Vector3(...plane.origin);
     const dist = (size / 2 / Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))) * 1.4;

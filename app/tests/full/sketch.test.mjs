@@ -113,6 +113,18 @@ step("a new sketch on Top: two clicks draw a rectangle; nothing is saved before 
   check((await code()) === savedConverted, "nothing is saved yet");
   check(/4 degrees of freedom/.test(await state()), "under-constrained", await state());
   await app.shot("sketch-1-rect.png");
+  // Turned away from the sketch, right-click the empty view: View normal to looks straight at it again.
+  const dir = () => page.evaluate(() => { const v = window.caad.viewer; return v.camera.position.clone().sub(v.controls.target).normalize().toArray().map((n) => +n.toFixed(3)); });
+  await page.evaluate(() => window.caad.viewer.viewFrom(new window.caad.viewer.camera.position.constructor(1, -1.2, 0.9)));
+  await page.waitForFunction(() => !window.caad.viewer.moving, { timeout: 15_000 });
+  check((await dir())[2] < 0.9, "turned away from the sketch", await dir());
+  const empty = await screen(20, 15);
+  await page.mouse.click(empty.x, empty.y, { button: "right" });
+  await page.waitForSelector(".menu button.it", { timeout: 5000 });
+  check((await page.$$eval(".menu button.it .l", (b) => b.map((x) => x.textContent))).join() === "View normal to,Fit", "right-click on nothing in the sketch: the view's commands");
+  await page.evaluate(() => [...document.querySelectorAll(".menu button.it")].find((b) => b.querySelector(".l").textContent === "View normal to").click());
+  await page.waitForFunction(() => !window.caad.viewer.moving, { timeout: 15_000 });
+  check(JSON.stringify(await dir()) === "[0,0,1]", "View normal to: straight down on the Top sketch again", await dir());
 });
 
 step("dimensions: lengths and distances from the origin, a conflict, Done and a cut", async () => {

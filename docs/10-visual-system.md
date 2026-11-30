@@ -258,5 +258,5 @@ What the first build does differently, or doesn't do yet:
 - **Feature names in the code** use CodeMirror's highlighting of definitions (`sk1 = …`, `as sk1`), in `--accent-text`; names used later in the code keep the text colour.
 - **The agent's connection dialog** stays a centred dialog (CAAD's own `<dialog>`, styled with the tokens): it's onboarding with long instructions, not a feature dialog.
 - **Undo inside the code** is CodeMirror's own while you type; Ctrl+Z outside the code steps through the file's history.
-- **The code pane** is closed by default and remembered, as doc 09 says; <kbd>Ctrl</kbd>+<kbd>J</kbd> toggles it. Like the rail, its header's chevron folds it away, and folded, a *‹ Code* tab at the view's right edge (under the view cube) brings it back.
+- **The code pane** is closed by default and remembered, as doc 09 says; <kbd>Ctrl</kbd>+<kbd>J</kbd> toggles it. Like the rail, the chevron at its header's left folds it away, and folded, a *‹ Code* tab at the view's right edge (under the view cube) brings it back.
 - **Menus and popovers opened from a button** (settings, the parts menu, *New*, the workspace switcher) close when the button is pressed again.

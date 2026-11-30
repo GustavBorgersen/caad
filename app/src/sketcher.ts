@@ -142,6 +142,9 @@ export class Sketcher implements PointerTool {
   }
 
   /** Right-click in the sketch: what fits the geometry under the pointer (selected first, if it wasn't). */
+  /** Look straight at the sketch's plane (N; the view's context menu). */
+  viewNormal() { if (this.active) this.viewer.viewNormalToPlane(this.plane); }
+
   menuSections(ev: MouseEvent): MenuSection[] {
     const at = this.local(ev as PointerEvent);
     const id = at && this.pick(at);
