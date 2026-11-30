@@ -605,6 +605,10 @@ def _describe_value(v):
 
 def _evaluate(expr, env):
     try:
+        import caad
+        # caad's helpers, which writing the feature imports when it uses them (_ensure_caad_imports): a new
+        # extrude of selected regions shows its value before the file imports regions()
+        env = {**{k: getattr(caad, k) for k in ("axis", "points", "regions")}, **env}
         return {"value": _describe_value(eval(expr, env)), "error": None}
     except Exception as e:  # noqa: BLE001 - shown in the dialog
         return {"value": None, "error": f"{type(e).__name__}: {e}"}
@@ -2138,8 +2142,9 @@ def _plane_outlines(ns, feats, last, shape):
 
 
 def _sketch_outlines(ns, feats, last, tol=0.05, angular=0.2):
-    """Outlines of the named sketches up to feature `last` that no feature up to there uses yet,
-    for the view: a private sketch adds no material, so it would be invisible otherwise."""
+    """Outlines of the named sketches up to feature `last` that no feature up to there uses yet, for the view: a
+    private sketch adds no material, so it would be invisible otherwise. Each has its drawn lines and its regions
+    (to select in the view and extrude: regions(sk1, ...))."""
     out = []
     for f in feats[: last + 1]:
         name = f["name"]
@@ -2147,21 +2152,30 @@ def _sketch_outlines(ns, feats, last, tol=0.05, angular=0.2):
             continue
         if any(name in g["refs"] or name in g.get("pending", []) for g in feats[f["index"] + 1: last + 1]):
             continue
-        try:
-            sketch = ns[name].sketch
-        except Exception:  # noqa: BLE001 - no regions (only points), or a sketch that failed half-way
-            sketch = None
-        placed = []
         c = getattr(ns[name], "_caad_sketch", None)
+        edges = []
+        if c is not None and getattr(c, "_edges", None):  # every drawn line, also those that close no area (#2)
+            edges = [e.moved(pl) for e in c._edges for pl in ns[name].output_placements]
+        else:
+            try:
+                edges = list(ns[name].sketch.edges())
+            except Exception:  # noqa: BLE001 - no regions (only points), or a sketch that failed half-way
+                edges = []
+        try:
+            import caad
+            regions = _region_meshes(ns[name], caad._sketch_areas(ns[name]))
+        except Exception:  # noqa: BLE001 - regions are a help for picking; the outline still shows
+            regions = []
+        placed = []
         if c is not None:
             from build123d import Location
             for p in (e for e in c._entities if getattr(e, "placed", False)):
                 for pl in ns[name].output_placements:
                     v = (pl * Location((p.x, p.y))).position
                     placed += [v.X, v.Y, v.Z]
-        if sketch is not None or placed:
-            out.append({"name": name, "index": f["index"], "points": placed,
-                        "edges": [{"points": _edge_points(e, tol, angular)} for e in sketch.edges()] if sketch is not None else []})
+        if edges or placed:
+            out.append({"name": name, "index": f["index"], "points": placed, "regions": regions,
+                        "edges": [{"points": _edge_points(e, tol, angular)} for e in edges]})
     return out
 
 
@@ -2196,8 +2210,15 @@ def sketch_regions(expr):
         for a in areas:
             x, y = caad._region_point(a)
             selected.append(any(f.is_inside(Vector(x, y, 0)) for f in material))
+    return {"name": name, "regions": [{**m, "selected": sel} for m, sel in zip(_region_meshes(sk, areas), selected)]}
+
+
+def _region_meshes(sk, areas):
+    """Each region of sketch `sk` placed in the world, to draw and pick: {"at": [x, y] (a point inside it, in the
+    sketch's own coordinates, for regions(sk1, ...)), "triangles": [x y z…], "lines": [x y z…] (segments)}."""
+    import caad
     out = []
-    for a, sel in zip(areas, selected):
+    for a in areas:
         tris, lines = [], []
         for pl in sk.output_placements:
             face = a.moved(pl)
@@ -2215,8 +2236,8 @@ def sketch_regions(expr):
                 pts = _edge_points(e, 0.05, 0.2)
                 for k in range(0, len(pts) - 3, 3):
                     lines += pts[k:k + 6]
-        out.append({"at": list(caad._region_point(a)), "selected": sel, "triangles": tris, "lines": lines})
-    return {"name": name, "regions": out}
+        out.append({"at": list(caad._region_point(a)), "triangles": tris, "lines": lines})
+    return out
 
 
 def tessellate(shape, tol=0.05, angular=0.2):

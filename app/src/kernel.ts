@@ -95,7 +95,9 @@ export type SketchAction =
   | { op: "move"; points: Record<string, [number, number]>; circles?: Record<string, number> }
   | { op: "delete"; entities: string[]; constraints: string[] };
 
-export type SketchOutline = { name: string; index: number; edges: { points: Float32Array }[]; points: number[] /* drawn points, x y z… */ };
+export type SketchOutline = { name: string; index: number; edges: { points: Float32Array }[]; points: number[] /* drawn points, x y z… */;
+  /** Its regions, to select in the view (`at`: a point inside, in the sketch's own coordinates, for regions()). */
+  regions?: { at: [number, number]; triangles: number[]; lines: number[] }[] };
 /** A region of a sketch, to pick in the view: `at` is a point inside it in the sketch's coordinates (for regions()). */
 export type SketchRegion = { at: [number, number]; selected: boolean; triangles: number[] /* x y z per corner */; lines: number[] /* segments */ };
 export type SketchRegions = { name: string | null; regions: SketchRegion[] };

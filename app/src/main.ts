@@ -12,7 +12,7 @@ import { canOpenFolders, canReopen, examples, forgetFolder, indexWorkspace, open
   type Recent, type ScannedFile, type Workspace, type WorkspaceIndex } from "./project";
 import { RegionPicker } from "./regions";
 import { renderSelection } from "./selection";
-import { newPartSource } from "./sketch-code";
+import { newPartSource, num } from "./sketch-code";
 import { Sketcher, TOOLS } from "./sketcher";
 import { setTheme, themeChoice, type ThemeChoice } from "./theme";
 import { focusedFeature, markCursor, renderTimeline, type AddKind } from "./timeline";
@@ -184,16 +184,16 @@ function showParams(r: BuildResult) {
 
 // --- Selection ---------------------------------------------------------------------------------------------------
 
-async function describeSelection(picks: { kind: Kind; index: number }[]) {
+async function describeSelection(picks: { kind: Kind | "region"; index: number }[]) {
   const gen = state.result?.gen;
-  const infos: SelectInfo[] = [];
+  const infos: SelectInfo[] = []; // faces and edges, from the kernel; sketch regions come from the view
   for (const kind of ["face", "edge"] as Kind[]) {
     const idx = picks.filter((p) => p.kind === kind).map((p) => p.index);
     if (idx.length) infos.push(await kernel.select(kind, idx));
   }
   if (gen !== state.result?.gen || infos.some((i) => i.gen !== gen)) return; // the model changed meanwhile
   state.selection = infos;
-  renderSelection($("selection"), infos);
+  renderSelection($("selection"), infos, viewer.selectedRegions);
   refreshCommands();
 }
 
@@ -213,7 +213,7 @@ viewer.onSelect = (picks: Pick[]) => {
 /** After a rebuild, find the selected geometry again through its selectors. */
 async function restoreSelection(gen: number) {
   const keep = state.selection.filter((i) => i.selectors.length);
-  if (!keep.length) { renderSelection($("selection"), []); return; }
+  if (!keep.length) { state.selection = []; renderSelection($("selection"), [], viewer.selectedRegions); return; } // regions stay (the view finds them again)
   const picks: { kind: Kind; index: number }[] = [];
   for (const info of keep) {
     const kind = info.items[0].kind;
@@ -221,9 +221,9 @@ async function restoreSelection(gen: number) {
     if (r.gen !== gen) return; // another rebuild already happened
     picks.push(...r.value.map((index) => ({ kind, index })));
   }
-  viewer.setSelection(picks);
+  viewer.setSelection(picks, true);
   if (picks.length) describeSelection(picks);
-  else { state.selection = []; renderSelection($("selection"), []); }
+  else { state.selection = []; renderSelection($("selection"), [], viewer.selectedRegions); }
 }
 
 /** Best selector for the selection, when everything selected is of this kind. */
@@ -650,7 +650,13 @@ async function addFeature(kind: AddKind) {
   const after = state.upto != null && state.upto < last ? state.upto : null;
   let params: Record<string, string>;
   const faces = kind === "extrude" ? selected("face") : null;
-  if (faces) {
+  const regions = kind === "extrude" || kind === "revolve" ? viewer.selectedRegions : [];
+  if (regions.length) { // the regions selected in the view (docs/06: regions(sk1, ...))
+    const sketch = regions[0].sketch;
+    if (regions.some((r) => r.sketch !== sketch)) { say("Select regions of one sketch, then extrude or revolve them.", true); return; }
+    const expr = `regions(${sketch}, ${regions.map((r) => `(${num(r.at[0])}, ${num(r.at[1])})`).join(", ")})`;
+    params = kind === "extrude" ? { to_extrude: expr, amount: "10" } : { profiles: expr };
+  } else if (faces) {
     params = { to_extrude: faces, amount: "10" };
   } else if (kind === "extrude" || kind === "revolve") {
     const sketches = feats.filter((f) => f.kind === "sketch" && f.name && !f.implicit && f.index <= (after ?? last));
@@ -944,8 +950,8 @@ function closeSketch() {
 const hasPart = () => !!state.path && !!state.result?.timeline?.part && !featureDialog.open && !sketcher.active;
 const PART: [AddKind | "sketch", string, string | undefined, string][] = [
   ["sketch", "Sketch", "s", "Sketch on the selected flat face, or on a plane"],
-  ["extrude", "Extrude", "e", "Extrude or cut the selected faces, else the latest sketch"],
-  ["revolve", "Revolve", "r", "Revolve the latest sketch"],
+  ["extrude", "Extrude", "e", "Extrude or cut the selected regions of a sketch or faces of the part, else the latest sketch"],
+  ["revolve", "Revolve", "r", "Revolve the selected regions of a sketch, else the latest sketch"],
   ["hole", "Hole", "h", "Holes at the points of the latest sketch with points"],
   ["fillet", "Fillet", undefined, "Round the selected edges"],
   ["chamfer", "Chamfer", undefined, "Bevel the selected edges"],
@@ -1023,19 +1029,29 @@ viewer.onContext = (pick, ev) => {
     ] }, { items: [{ label: "Keyboard shortcuts", icon: "keyboard", key: "?", run: () => shortcutSheet() }] }]);
     return;
   }
-  // Right-click selects what is under the pointer (unless it already is), then offers what fits it.
-  if (!viewer.selection.some((p) => p.kind === pick.kind && p.index === pick.index)) {
-    viewer.setSelection([pick]);
-    describeSelection([pick]);
+  const later = (f: () => void) => () => setTimeout(f, 50); // after the selection is described
+  if (pick.kind === "region") { // a sketch's region: select it (unless it already is), then extrude or revolve
+    if (!viewer.selection.some((p) => p.kind === "region" && p.index === pick.index)) { viewer.selectPicks([pick]); describeSelection([pick]); }
+    const n = viewer.selectedRegions.length;
+    menu(at, [{ header: n > 1 ? `${n} regions of ${pick.sketch}` : `Region of ${pick.sketch}`, items: [
+      { label: "Extrude", icon: "extrude", key: "e", run: later(() => run("extrude")) },
+      { label: "Revolve", icon: "revolve", key: "r", run: later(() => run("revolve")) },
+    ] }]);
+    return;
   }
-  const flat = pick.kind === "face" && pick.type === "PLANE";
+  // Right-click selects what is under the pointer (unless it already is), then offers what fits it.
+  const part = pick as Pick & { kind: Kind }; // a face or an edge (regions were handled above)
+  if (!viewer.selection.some((p) => p.kind === part.kind && p.index === part.index)) {
+    viewer.setSelection([part]);
+    describeSelection([part]);
+  }
+  const flat = part.kind === "face" && part.type === "PLANE";
   const copy = { label: "Copy selector", icon: "copy" as const, run: async () => {
-    const info = await kernel.select(pick.kind, [pick.index]);
+    const info = await kernel.select(part.kind, [part.index]);
     const expr = info.selectors[0]?.expr;
     if (expr) { await navigator.clipboard?.writeText(expr).catch(() => {}); say(`Copied ${expr}`); }
   } };
   const header = `${pick.kind === "face" ? "Face" : "Edge"} · ${pick.type.toLowerCase()}`;
-  const later = (f: () => void) => () => setTimeout(f, 50); // after the selection is described
   menu(at, [{ header, items: pick.kind === "face" ? [
     { label: "Sketch on face", icon: "sketch", key: "s", disabled: !flat || !hasPart(), run: later(() => run("sketch")) },
     { label: "Extrude face", icon: "extrude", key: "e", disabled: !hasPart(), run: later(() => run("extrude")) },

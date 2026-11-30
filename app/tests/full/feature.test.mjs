@@ -288,6 +288,30 @@ step("+ Extrude: click the sketch's regions in the view to extrude only those", 
   check(await page.evaluate(() => window.caad.regionPicker() === null && window.caad.viewer.tool === null), "the regions are gone with the dialog");
 });
 
+step("select a sketch's regions in the view first (Shift for more), then Extrude", async () => {
+  await open("caad-examples/parts/halves.py", `from build123d import *\nfrom caad import Constrained\n\nwith BuildPart() as plate:\n    with BuildSketch(Plane.XY, mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n            rect1 = c.rectangle((0, 0), (30, 10))\n            line1 = c.line((10, 0), (10, 10))\n            line2 = c.line((20, 0), (20, 10))\n            c.on(line1.start, rect1.bottom)\n            c.on(line1.end, rect1.top)\n            c.on(line2.start, rect1.bottom)\n            c.on(line2.end, rect1.top)\n`);
+  await page.waitForFunction(() => window.caad.state.result?.sketches?.[0]?.regions?.length === 3, { timeout: 30_000 });
+  check((await page.evaluate(() => window.caad.state.result.sketches[0].edges.length)) === 6, "after the sketch: all its lines show, the dividing ones too");
+  const third = (k) => page.evaluate((k) => window.caad.state.result.sketches[0].regions.findIndex((r) => r.at[0] > 10 * k && r.at[0] < 10 * (k + 1)), k);
+  const clickRegion = async (i, shift = false) => {
+    const at = await page.evaluate((i) => window.caad.viewer.regionScreen(i), i);
+    await page.mouse.move(at.x, at.y);
+    if (shift) await page.keyboard.down("Shift");
+    await page.mouse.click(at.x, at.y);
+    if (shift) await page.keyboard.up("Shift");
+  };
+  await clickRegion(await third(0));
+  await clickRegion(await third(2), true);
+  await page.waitForFunction(() => /2 regions of sk1/.test(document.getElementById("selection").textContent), { timeout: 10_000 });
+  check(/regions\(sk1, \([\d.]+, [\d.]+\), \([\d.]+, [\d.]+\)\)/.test(await page.$eval("#selection", (e) => e.textContent)), "the chip: 2 regions of sk1, as regions(sk1, ...)", await page.$eval("#selection", (e) => e.textContent));
+  await page.keyboard.press("e");
+  await panelOpen();
+  const label = await page.$eval('#feature-panel [data-field="to_extrude"] select', (s) => s.selectedOptions[0].textContent);
+  check(label === "sk1: 2 regions" && !(await page.$eval("#feature-panel", (p) => p.textContent)).includes("NameError"), "E opens the extrude on the two selected regions; their value shows (no NameError)", label);
+  await ok();
+  check(Math.abs((await volume()) - 2 * 100 * 10) < 0.01 && /extrude\(regions\(sk1, /.test(await code()), "the two outer thirds are extruded, not the middle one", await volume());
+});
+
 step("+ Plane on the selected top face, offset; ✎ Sketch on it; it hides once used", async () => {
   await open("caad-examples/parts/planes.py", `from build123d import *\n\nwith BuildPart() as block:\n    Box(20, 20, 10)\n`);
   await addAtBar("+ Plane");
