@@ -286,6 +286,40 @@ step("in Brave without its File System Access flag, the start page says how to t
   await brave.close();
 });
 
+step("undo: the code's own undo never reaches another file; undoing a deletion rolls back to where it was", async () => {
+  const read = (p) => page.evaluate((x) => window.caad.state.workspace.read(x), p);
+  const ctrl = async (k) => { await page.keyboard.down("Control"); await page.keyboard.press(k); await page.keyboard.up("Control"); };
+  let g = await gen();
+  await page.evaluate(() => window.caad.openPart("caad-examples/parts/plate.py"));
+  await waitBuild(g);
+  const plate = await read("caad-examples/parts/plate.py");
+  await page.evaluate(() => window.caad.editor.view.focus());
+  await ctrl("z"); // in the code: there is nothing typed to undo here
+  await sleep(1500); // a save after typing would come by now
+  check((await code()) === plate && (await read("caad-examples/parts/plate.py")) === plate,
+    "Ctrl+Z in the code after opening another part leaves it alone (it brought back the previous part's text and saved it here)");
+  g = await gen();
+  await page.evaluate(() => window.caad.openPart("caad-examples/parts/bracket.py"));
+  await waitBuild(g);
+  // Rolled back to the hole (feature 5); delete feature 2: the rollback follows; Undo puts both back.
+  g = await gen();
+  await page.evaluate(() => { window.caad.state.upto = 4; window.caad.rebuild(); });
+  await waitBuild(g);
+  const before = await code();
+  g = await gen();
+  await page.evaluate(() => [...document.querySelectorAll("#timeline .feature .del")][1].click());
+  await waitBuild(g);
+  check(await page.evaluate(() => window.caad.state.upto === 3), "deleting an earlier feature moves the rollback with it");
+  g = await gen();
+  await page.click("#view canvas", { offset: { x: 5, y: 5 } }); // the keys go to the page, not the code
+  await ctrl("z");
+  await waitBuild(g);
+  check((await code()) === before && (await page.evaluate(() => window.caad.state.upto)) === 4, "Undo: the feature is back, rolled back to the hole again", await page.evaluate(() => window.caad.state.upto));
+  g = await gen();
+  await page.evaluate(() => { window.caad.state.upto = null; window.caad.rebuild(); });
+  await waitBuild(g);
+});
+
 step("no native popups anywhere", () => {
   check(app.nativeDialogs.length === 0, "no alert, confirm or prompt", app.nativeDialogs);
 });
