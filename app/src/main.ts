@@ -436,11 +436,11 @@ async function openPart(path: string, rollback: number | null = null): Promise<B
  * New source for a file (from a dialog, the sketch editor, the agent, a new part): save it, record it in the history
  * (`label` names the change for Undo), show it and rebuild. The agent's changes are marked in the timeline.
  */
-async function applyCode(path: string, code: string, label = "Edit", agent = false): Promise<BuildResult | null> {
+async function applyCode(path: string, code: string, label = "Edit", agent = false, uptoBefore: number | null = state.upto): Promise<BuildResult | null> {
   if (!state.workspace) return null;
   const isNew = !state.files.some((f) => f.path === path);
   const before = path === state.path ? editor.text : isNew ? null : await state.workspace.read(path).catch(() => null);
-  if (before !== null) history.record(path, before, code, label);
+  if (before !== null) history.record(path, before, code, label, path === state.path ? uptoBefore : undefined);
   // The agent's marks: the features whose text this change made. Your own change of the file clears them.
   if (agent && before !== null) {
     const old = new Set(analyzeTexts(before));
@@ -697,9 +697,10 @@ async function removeFeature(f: Feature) {
   let src;
   try { src = await kernel.deleteFeature(editor.text, f.index); }
   catch (e) { say((e as Error).message.replace(/^\w*Error: /, ""), true); return; }
+  const uptoBefore = state.upto; // undoing the deletion rolls back to where it was
   if (state.upto != null && state.upto >= f.index) state.upto--;
   const label = f.name ?? f.label;
-  await applyCode(state.path, src, `${label} deleted`);
+  await applyCode(state.path, src, `${label} deleted`, false, uptoBefore);
   message(`${label} deleted`, { action: "Undo", run: () => undo() });
 }
 
@@ -755,11 +756,18 @@ function timelineMenu(f: Feature, at: { x: number; y: number }) {
 async function undo() { await step("undo"); }
 async function redo() { await step("redo"); }
 async function step(dir: "undo" | "redo") {
+  if (sketcher.active) { // in the sketch editor: its own steps (each line, constraint, dimension, drag)
+    const label = dir === "undo" ? sketcher.undo() : sketcher.redo();
+    if (label) say(`${dir === "undo" ? "Undid" : "Redid"}: ${label}`);
+    refreshUndo();
+    return;
+  }
   const path = state.path;
-  if (!path || !state.workspace || sketcher.active || featureDialog.open) return;
+  if (!path || !state.workspace || featureDialog.open) return;
   flushTyping();
-  const s = dir === "undo" ? history.undo(path, editor.text) : history.redo(path, editor.text);
+  const s = dir === "undo" ? history.undo(path, editor.text, state.upto) : history.redo(path, editor.text, state.upto);
   if (!s) return;
+  if (s.upto !== undefined) state.upto = s.upto;
   await state.workspace.write(path, s.text);
   editor.setText(s.text);
   state.saved = s.text;
@@ -771,7 +779,7 @@ async function step(dir: "undo" | "redo") {
 }
 
 function refreshUndo() {
-  const p = history.peek(state.path);
+  const p = sketcher.active ? sketcher.peek() : history.peek(state.path);
   const [u, r] = [$<HTMLButtonElement>("undo"), $<HTMLButtonElement>("redo")];
   u.disabled = !p.undo;
   r.disabled = !p.redo;
@@ -865,7 +873,7 @@ const sketcher = new Sketcher(viewer, $("sketch-panel"), {
     state.upto = sketchReturn.cancel;
     rebuild();
   },
-  changed: () => { refreshCommands(); sketchStatus(); },
+  changed: () => { refreshCommands(); sketchStatus(); refreshUndo(); },
 });
 
 function sketchStatus() {
@@ -980,9 +988,9 @@ register(
   { id: "construction", label: "Construct", icon: "construction", key: "q", mode: "sketch", toolbar: "more", title: "Construction on/off: for the selection, else for what you draw next",
     active: () => sketcher.active && sketcher.construction, run: () => sketcher.toggleConstruction() },
   { id: "finish", label: "Finish", icon: "check", mode: "sketch", toolbar: "primary", title: "Close the sketch and save it (Enter)", enabled: () => sketcher.canFinish, run: () => sketcher.finish() },
-  { id: "undo", label: "Undo", key: "ctrl+z", enabled: () => !!history.peek(state.path).undo && !sketcher.active && !featureDialog.open, run: () => undo() },
-  { id: "redo", label: "Redo", key: "ctrl+y", enabled: () => !!history.peek(state.path).redo && !sketcher.active && !featureDialog.open, run: () => redo() },
-  { id: "redo-alt", label: "Redo", key: "ctrl+shift+z", alias: true, enabled: () => !!history.peek(state.path).redo && !sketcher.active && !featureDialog.open, run: () => redo() },
+  { id: "undo", label: "Undo", key: "ctrl+z", enabled: () => !featureDialog.open && !!(sketcher.active ? sketcher.peek() : history.peek(state.path)).undo, run: () => undo() },
+  { id: "redo", label: "Redo", key: "ctrl+y", enabled: () => !featureDialog.open && !!(sketcher.active ? sketcher.peek() : history.peek(state.path)).redo, run: () => redo() },
+  { id: "redo-alt", label: "Redo", key: "ctrl+shift+z", alias: true, enabled: () => !featureDialog.open && !!(sketcher.active ? sketcher.peek() : history.peek(state.path)).redo, run: () => redo() },
   { id: "fit", label: "Fit", icon: "fit", key: "f", run: () => { const bb = viewer.bbox; if (bb) viewer.fit(bb, { keep: true, animate: true }); } },
   { id: "normal", label: "View normal to", icon: "target", key: "n", title: "Look straight at the selected flat face, or the sketch", run: () => viewNormal() },
   { id: "shortcuts", label: "Keyboard shortcuts", icon: "keyboard", key: "?", run: () => shortcutSheet() },

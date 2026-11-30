@@ -88,6 +88,8 @@ Keys are ignored while typing in a field or the code editor.
 
 Code is the source of truth, so undo works on the code: a history of each file's text, one step per change (a dialog's OK, a sketch editor action, an agent edit, a pause in typing). Undo writes the previous text back and rebuilds. Agent edits are labelled in the history and highlighted in the timeline and the view when they arrive.
 
+While the sketch editor is open, undo and redo step through the sketch's own changes (each line, constraint, dimension, drag), and *Done* is one step of the file's history. In the code pane, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes typing only, since the text was last replaced (a file opened, a dialog, the agent, an undo of the file): never another file's text. An undo step also restores where the timeline was rolled back to.
+
 ## Code and timeline
 
 - **Names in the timeline.** A row shows the feature's name when it has one, then what it is: `sk1 · Sketch: Rectangle`, `pl1 · Plane XY + 10`. *Rename* (context menu, <kbd>F2</kbd>) renames the variable and every reference to it — the "Renaming" item left open in [05](05-feature-model.md).
