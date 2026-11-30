@@ -38,6 +38,7 @@ export type FeatureField = {
   show_if?: Record<string, string | null>;
   extra?: boolean; // not one of the feature type's own fields
   placeholder?: string; // shown when empty ("through all" for a hole's depth)
+  note?: string; // a checkbox's explanation, shown under the fields while it is ticked
   pseudo?: boolean; // not a call argument (a hole's type and position)
   required: boolean;
   default?: string;

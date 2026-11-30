@@ -2,7 +2,7 @@
 // read_feature values, surgical patch_feature edits, inserting and deleting features, holes, revolve,
 // mirror, plane features, revolve axes from sketches, shared project code and export.
 import { describe, test } from "node:test";
-import { call, check, example, py, read, tryCall } from "./env.mjs";
+import { call, check, example, py, pyval, read, tryCall } from "./env.mjs";
 
 const features = (src) => call("analyze", src).features;
 const patch = (src, index, changes) => call("patch_feature", src, index, features(src)[index].kind, changes);
@@ -318,7 +318,7 @@ with BuildPart() as p:
       "pl1 = Plane.XZ.offset(-5).rotated(…) is a plane feature (other assignments stay code)", f[1].label);
     call("run", src, "part.py", 0);
     const r = call("read_feature", src, 1);
-    check(r.fields.map((x) => `${x.name}=${x.expr ?? ""}`).join() === "base=Plane.XZ,offset=-5,rx=,ry=,rz=15" && field(r, "base").pick === "face"
+    check(r.fields.map((x) => `${x.name}=${x.expr ?? ""}`).join() === "base=Plane.XZ,offset=-5,rx=,ry=,rz=15,fx=,fy=" && field(r, "base").pick === "face"
       && field(r, "base").value === "at (0, 0, 0), normal (0, -1, 0)", "fields: base (with face picking), offset and three angles; 0 reads as none", r.fields.map((x) => x.value));
     let out = patch(src, 1, { rz: "0", rx: "30", base: "Plane(p.faces().sort_by(Axis.Z)[-1])" });
     check(out.includes("    pl1 = Plane(p.faces().sort_by(Axis.Z)[-1]).offset(-5).rotated((30, 0, 0))\n"), "patched: the expression is rewritten from its parts", out);
@@ -332,6 +332,23 @@ with BuildPart() as p:
       "+ Plane on pl1: pl2 = pl1.offset(5), using pl1");
     check(/used by 3\. Plane pl2/.test(tryCall("delete_feature", ins.src, 1).error), "a plane in use can't be deleted");
     check(call("insert_feature", empty, null, "plane", {}).src.includes("    pl1 = Plane.XY\n"), "+ Plane without parameters: on XY");
+
+    // Reverse X / Reverse Y: caad's flip() around the plane; the normal follows (X × Y), both is a half turn.
+    out = patch(src, 1, { fx: "True" });
+    check(out.includes("from caad import flip\n") && out.includes("    pl1 = flip(Plane.XZ.offset(-5).rotated((0, 0, 15)), x=True)\n")
+      && features(out)[1].label === "Plane pl1 on XZ, offset -5 mm, 15° about its normal, X reversed", "Reverse X: flip(…, x=True), imported; the label says so", out);
+    call("run", out, "part.py", 0);
+    const rf = call("read_feature", out, 1);
+    check(field(rf, "fx").expr === "True" && field(rf, "fy").expr == null && field(rf, "fx").type === "bool" && /normal is X × Y/.test(field(rf, "fx").note), "read back: Reverse X ticked, with its note");
+    out = patch(out, 1, { fy: "True" });
+    check(out.includes("pl1 = flip(Plane.XZ.offset(-5).rotated((0, 0, 15)), x=True, y=True)"), "and Reverse Y", out);
+    check(patch(out, 1, { fx: "False", fy: null }).includes("    pl1 = Plane.XZ.offset(-5).rotated((0, 0, 15))\n"), "unticked: flip() goes, the rest stays");
+    const dirs = (expr) => pyval(`from build123d import Plane\nfrom caad import flip\n_p = ${expr}\n[[round(v, 6) + 0 for v in d] for d in (_p.x_dir, _p.y_dir, _p.z_dir, _p.origin)]`);
+    check(JSON.stringify(dirs("flip(Plane.XY.offset(10), x=True)")) === "[[-1,0,0],[0,1,0],[0,0,-1],[0,0,10]]", "Reverse X: x turns, y stays, the normal follows; same origin", dirs("flip(Plane.XY.offset(10), x=True)"));
+    check(JSON.stringify(dirs("flip(Plane.XY, y=True)")) === "[[1,0,0],[0,-1,0],[0,0,-1],[0,0,0]]", "Reverse Y: y turns, the normal follows");
+    check(JSON.stringify(dirs("flip(Plane.XY, x=True, y=True)")) === "[[-1,0,0],[0,-1,0],[0,0,1],[0,0,0]]", "both: a half turn, the normal stays");
+    const flipped = call("insert_feature", empty, null, "plane", { base: "Plane.XY", offset: "10", fx: "True", fy: "False" }).src;
+    check(flipped.includes("    pl1 = flip(Plane.XY.offset(10), x=True)\n") && flipped.includes("from caad import flip"), "+ Plane with Reverse X ticked", flipped);
 
     // A sketch on a tilted plane, extruded along its normal; the plane is drawn until something uses it.
     const tilted = `from build123d import *\n\nwith BuildPart() as p:\n    pl1 = Plane.XY.offset(20).rotated((90, 0, 0))\n    with BuildSketch(pl1, mode=Mode.PRIVATE) as sk1:\n        Rectangle(4, 6)\n    extrude(sk1.sketch, amount=2)\n`;

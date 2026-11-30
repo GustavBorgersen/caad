@@ -25,7 +25,7 @@ import math
 import sys
 import warnings
 
-__all__ = ["Constrained", "axis", "points", "regions"]
+__all__ = ["Constrained", "axis", "flip", "points", "regions"]
 
 TOLERANCE = 1e-3  # stored geometry is rounded to 0.001 mm
 solves = []  # per solved sketch: {"line", "dof", "solver", "message"}; CAAD shows it in the timeline
@@ -678,6 +678,18 @@ def axis(sketch, line):
     if (b - a).length < TOLERANCE:
         raise ValueError("The axis line has no length.")
     return Axis(a, b - a)
+
+
+def flip(plane, x=False, y=False):
+    """The plane with its X and/or Y direction reversed, at the same origin: `flip(Plane.XY.offset(10), x=True)`.
+    A plane is right-handed (its normal is X × Y), so reversing one of them also turns the plane to face the other
+    way; reversing both is a half turn about the normal, which keeps it."""
+    from build123d import Plane
+    if not isinstance(plane, Plane):
+        raise TypeError(f"flip() takes a plane, not {plane!r}.")
+    xd = -plane.x_dir if x else plane.x_dir
+    yd = -plane.y_dir if y else plane.y_dir
+    return Plane(origin=plane.origin, x_dir=xd, z_dir=xd.cross(yd))
 
 
 def regions(sketch, *at):

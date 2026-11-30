@@ -79,6 +79,7 @@ export class FeatureDialog {
       ${hidden.length ? `<label class="add">Add argument <select><option value=""></option>${hidden.map((f) =>
         `<option value="${esc(f.name)}">${esc(f.label)}</option>`).join("")}</select></label>` : ""}
       ${fields.some((f) => f.type === "sketch" && this.visible(f) && isSketch(this.exprs.get(f.name) ?? null)) ? `<div class="note">Click regions of the sketch in the view to choose which to use, or select faces of the part and press Use selection.</div>` : ""}
+      ${[...new Set(fields.filter((f) => f.note && this.visible(f) && this.exprs.get(f.name) === "True").map((f) => f.note!))].map((n) => `<div class="note">${esc(n)}</div>`).join("")}
       <div class="message" hidden></div>
       <div class="spacer"></div>
       <div class="actions"><button class="cancel">Cancel <kbd>Esc</kbd></button><button class="primary">OK <kbd>↵</kbd></button></div>`;
