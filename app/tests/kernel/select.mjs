@@ -20,6 +20,23 @@ describe("select", () => {
     check(resolves(s), "the selector finds it again");
   });
 
+  test("measure: the distance and angle between two picks, totals of several", () => {
+    call("run", example("bracket.py"), "bracket.py");
+    // The base plate's top and bottom faces (horizontal, the bottom at z = 0, the plate 8 thick).
+    const [top, bottom, wall] = js(py.runPython(`fs=${S}.faces(); flat=[i for i,f in enumerate(fs) if f.geom_type.name=="PLANE"]
+z=lambda i: fs[i].center().Z
+[min([i for i in flat if abs(fs[i].normal_at().Z) > 0.99 and z(i) > 1], key=z), min(flat, key=z), [i for i in flat if abs(fs[i].normal_at().Y) > 0.99][0]]`));
+    let m = call("measure", [{ kind: "face", index: top }, { kind: "face", index: bottom }]);
+    check(m.distance === 8 && m.angle === 0 && m.total_area > 0, "two parallel faces: 8 apart, at 0°, their total area", m);
+    m = call("measure", [{ kind: "face", index: bottom }, { kind: "face", index: wall }]);
+    check(m.angle === 90, "a floor and a wall: 90°", m);
+    const [edges, total] = js(py.runPython(`es=${S}.edges(); v=[i for i,e in enumerate(es) if e.geom_type.name=="LINE" and abs(e.tangent_at(0).Z)>0.99][:2]
+[v, round(sum(es[i].length for i in v), 3)]`));
+    m = call("measure", edges.map((index) => ({ kind: "edge", index })));
+    check(m.angle === 0 && m.total_length === total && m.distance > 0, "two vertical edges: parallel, their lengths added, some distance apart", { m, total });
+    check(JSON.stringify(call("measure", [{ kind: "face", index: top }])) === "{}", "one pick: nothing to measure between");
+  });
+
   test("two front vertical edges: a group", () => {
     const s = pick("bracket.py", `es=${S}.edges(); ["edge", [i for i,e in enumerate(es) if e.geom_type.name=="LINE" and abs(e.tangent_at(0).Z)>0.99 and e.center().Y < -19]]`);
     check(s.idx.length === 2 && s.items.every((it) => it.type === "LINE" && it.length === 8), "two 8 mm lines", s.items);
