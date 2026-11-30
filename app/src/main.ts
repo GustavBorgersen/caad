@@ -17,7 +17,7 @@ import { Sketcher, TOOLS } from "./sketcher";
 import { setTheme, themeChoice, type ThemeChoice } from "./theme";
 import { focusedFeature, markCursor, renderTimeline, type AddKind } from "./timeline";
 import { makeTools } from "./tools";
-import { ask, esc, inlineName, lastMessage, menu, message, mountMessages, popover, shortcutSheet, type MenuSection } from "./ui";
+import { ask, esc, inlineName, lastMessage, menu, message, mountMessages, popover, shortcutSheet, type MenuItem, type MenuSection } from "./ui";
 import { ViewCube } from "./viewcube";
 import { Viewer, type Pick } from "./viewer";
 import * as THREE from "three";
@@ -1067,7 +1067,21 @@ $("tab-files").innerHTML = `${icon("folder")}Files`;
 $("tab-timeline").innerHTML = `${icon("history")}Timeline`;
 for (const b of document.querySelectorAll<HTMLButtonElement>(".rtabs button")) b.onclick = () => setTab(b.dataset.tab as "files" | "timeline");
 setTab(remember("caad.tab") === "files" ? "files" : "timeline");
-$("crumb").onclick = () => { if (document.body.classList.contains("rail-hidden")) showRail(true); setTab("files"); };
+/** The top bar's project and part: a menu of the workspace's parts (the open project's first) to switch to. */
+$("crumb").onclick = () => {
+  const showFiles = () => { if (document.body.classList.contains("rail-hidden")) showRail(true); setTab("files"); };
+  if (!state.workspace) { showFiles(); return; }
+  const open = state.path ? projectOf(state.index, state.path) : undefined;
+  const projects = [...state.index.projects].sort((a, b) => (b === open ? 1 : 0) - (a === open ? 1 : 0));
+  const partItems = (files: { path: string; kind: string }[]): MenuItem[] => files.filter((f) => f.kind === "part").map((f) => ({
+    label: f.path.split("/").pop()!.replace(/\.py$/, ""), icon: "part", meta: f.path === state.path ? "open" : undefined,
+    run: () => { if (f.path !== state.path) openPart(f.path); },
+  }));
+  const sections: MenuSection[] = projects.map((p) => ({ header: p.name, items: partItems(p.files) })).filter((x) => x.items.length);
+  if (state.index.loose.some((f) => f.kind === "part")) sections.push({ header: "Not in a project", items: partItems(state.index.loose) });
+  sections.push({ items: [{ label: "All files", icon: "folder", run: showFiles }] });
+  menu($("crumb"), sections, { className: "parts-menu" });
+};
 $("workspace").onclick = () => files.switcher($("workspace"));
 $("new-menu").innerHTML = `${icon("plus")}New`;
 $("new-menu").onclick = () => files.newMenu($("new-menu"));

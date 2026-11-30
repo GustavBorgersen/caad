@@ -101,6 +101,18 @@ step("New project: a docked dialog; a folder with a pyproject.toml, params.py an
   check((await tree()).join().includes("project:fermenter,group:Parts,part active:lid.py,part:part.py"), "the new part goes into the open project's parts/", await tree());
 });
 
+step("the top bar's project and part: a menu of the parts, the open project's first; a click switches", async () => {
+  await page.click("#crumb");
+  await page.waitForSelector(".menu.parts-menu", { timeout: 5000 });
+  const rows = await page.$$eval(".menu.parts-menu .h, .menu.parts-menu button.it", (l) => l.map((x) => x.classList.contains("h") ? `[${x.textContent}]` : x.querySelector(".l").textContent + (x.querySelector(".meta") ? `(${x.querySelector(".meta").textContent})` : "")));
+  check(rows.join() === "[fermenter],lid(open),part,[caad-examples],bracket,plate,pump_body,All files", "the open project's parts first, the open one marked, then the other project's, then All files", rows);
+  await builds("caad-examples/parts/plate.py", () => page.evaluate(() => [...document.querySelectorAll(".menu.parts-menu button.it")].find((b) => b.querySelector(".l").textContent === "plate").click()));
+  check(/plate\.py/.test(await page.$eval("#crumb", (c) => c.textContent)), "a click opens that part", await page.$eval("#crumb", (c) => c.textContent));
+  await page.click("#crumb");
+  await page.waitForSelector(".menu.parts-menu", { timeout: 5000 });
+  await builds("fermenter/parts/lid.py", () => page.evaluate(() => [...document.querySelectorAll(".menu.parts-menu button.it")].find((b) => b.querySelector(".l").textContent === "lid").click()));
+});
+
 step("rename a part in the tree (F2): the file and the imports of it follow; Undo renames it back", async () => {
   await page.evaluate(() => window.caad.state.workspace.write("fermenter/parts/assembly_check.py", "from build123d import *\nfrom parts.lid import lid\n\nwith BuildPart() as check:\n    add(lid.part)\n"));
   await page.evaluate(() => window.caad.refresh());
