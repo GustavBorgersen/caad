@@ -124,6 +124,8 @@ export type BuildResult = {
 };
 
 export type Kind = "face" | "edge";
+/** What measure() gives for a selection of two or more (the angle only between flat faces or straight edges). */
+export type Measures = { distance?: number; angle?: number; total_area?: number; total_length?: number };
 export type SelectedItem = { kind: Kind; index: number; type: string; [prop: string]: unknown };
 export type Selector = { expr: string; fragile: boolean };
 export type SelectInfo = { items: SelectedItem[]; selectors: Selector[]; gen: number };
@@ -166,6 +168,11 @@ export class Kernel {
       this.pendingBuild = { src, filename, upto, resolve, reject };
       if (!this.buildInflight) this.sendBuild();
     });
+  }
+
+  /** Measurements between selected faces and edges: the distance and angle of two, the total area or length of several. */
+  measure(picks: { kind: Kind; index: number }[]): Promise<Measures & { gen: number }> {
+    return this.call("measure", [picks]);
   }
 
   /** Describe selected faces or edges of the current model, with verified selectors. */

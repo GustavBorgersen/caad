@@ -2436,6 +2436,34 @@ def select(kind, indices):
     return {"items": items, "selectors": selectors}
 
 
+def measure(picks):
+    """Measurements between the selected faces and edges (picks: [{kind, index}]), for the selection's chip: two of
+    them give their distance (the shortest between them), and the angle between two flat faces or two straight
+    edges; several of one kind give their total area or length. {gen}-free: the page asks right after select()."""
+    cur = globals().get("_current")
+    if not cur or cur["shape"] is None or not picks:
+        return {}
+    shape = cur["shape"]
+    objs = [(p["kind"], (shape.faces() if p["kind"] == "face" else shape.edges())[p["index"]]) for p in picks]
+    out = {}
+    if len(objs) == 2:
+        (ka, a), (kb, b) = objs
+        out["distance"] = _r(a.distance_to(b))
+        # the angle between the planes or the lines, 0-90 degrees (opposite normals are parallel faces)
+        if ka == kb == "face" and a.geom_type == GeomType.PLANE and b.geom_type == GeomType.PLANE:
+            ang = a.normal_at().get_angle(b.normal_at())
+            out["angle"] = _r(min(ang, 180 - ang))
+        elif ka == kb == "edge" and a.geom_type == GeomType.LINE and b.geom_type == GeomType.LINE:
+            ang = a.tangent_at(0).get_angle(b.tangent_at(0))
+            out["angle"] = _r(min(ang, 180 - ang))
+    kinds = {k for k, _ in objs}
+    if len(objs) > 1 and kinds == {"face"}:
+        out["total_area"] = _r(sum(o.area for _, o in objs))
+    elif len(objs) > 1 and kinds == {"edge"}:
+        out["total_length"] = _r(sum(o.length for _, o in objs))
+    return out
+
+
 def resolve(kind, expr):
     """Indices that a selector picks in the current shape (to keep a selection across rebuilds)."""
     cur = globals().get("_current")

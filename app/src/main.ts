@@ -193,9 +193,11 @@ async function describeSelection(picks: { kind: Kind | "region"; index: number }
     const idx = picks.filter((p) => p.kind === kind).map((p) => p.index);
     if (idx.length) infos.push(await kernel.select(kind, idx));
   }
-  if (gen !== state.result?.gen || infos.some((i) => i.gen !== gen)) return; // the model changed meanwhile
+  const parts = picks.filter((p): p is { kind: Kind; index: number } => p.kind !== "region");
+  const measures = parts.length > 1 ? await kernel.measure(parts) : undefined;
+  if (gen !== state.result?.gen || infos.some((i) => i.gen !== gen) || (measures && measures.gen !== gen)) return; // the model changed meanwhile
   state.selection = infos;
-  renderSelection($("selection"), infos, viewer.selectedRegions);
+  renderSelection($("selection"), infos, viewer.selectedRegions, measures);
   refreshCommands();
 }
 

@@ -224,18 +224,19 @@ body.code-hidden:not(.docked) #toggle-code { display: flex; align-items: center;
 
 /* selection chip */
 #selection { position: absolute; left: 14px; bottom: 40px; max-width: min(520px, calc(100% - 140px)); padding: 6px 8px 6px 12px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: var(--fs-s); }
-#selection .head { display: flex; align-items: center; gap: 10px; min-width: 0; }
-#selection .head .sel { flex: 1; margin: 0; }
+#selection .head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
 #selection .title { font-weight: 600; color: var(--accent-text); white-space: nowrap; }
+/* The measurements first and largest (what the selection is about), the place secondary, the code behind "Code" */
+#selection .measure { font: 600 var(--fs-l) var(--mono); color: var(--text); font-variant-numeric: tabular-nums; }
 #selection .props { display: flex; flex-wrap: wrap; gap: 0 12px; margin: 2px 0; color: var(--muted); }
 #selection .props .k { margin-right: 4px; }
 #selection .props .v { font-family: var(--mono); color: var(--text); }
 #selection .sel { display: flex; align-items: center; gap: 6px; margin-top: 3px; min-width: 0; }
-#selection code { flex: 1; min-width: 0; font-size: var(--fs-s); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#selection code { flex: 1; min-width: 0; font-size: var(--fs-s); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #selection .tag { font-size: var(--fs-xs); color: var(--muted); }
 #selection button { border: 0; background: none; color: var(--accent-text); font-size: var(--fs-s); padding: 0 4px; }
-#selection .more { margin-top: 2px; color: var(--muted); text-decoration: underline; }
-#selection .alts .sel code { color: var(--text); }
+#selection .more { margin-top: 2px; padding: 0; color: var(--muted); }
+#selection .more:hover { color: var(--accent-text); }
 
 /* start page */
 #start { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; overflow: auto; }
