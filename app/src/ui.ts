@@ -60,7 +60,9 @@ function place(el: HTMLElement, x: number, y: number) {
  */
 function floating(el: HTMLElement, onClose?: () => void, anchor?: HTMLElement) {
   closeMenu();
+  let closed = false;
   const close = () => {
+    closed = true;
     el.remove();
     document.removeEventListener("pointerdown", outside, true);
     document.removeEventListener("keydown", key, true);
@@ -68,7 +70,7 @@ function floating(el: HTMLElement, onClose?: () => void, anchor?: HTMLElement) {
     onClose?.();
   };
   const outside = (e: Event) => {
-    if (el.contains(e.target as Node)) return;
+    if (closed || el.contains(e.target as Node)) return;
     close();
     if (anchor?.contains(e.target as Node)) { // swallow the click that follows on the anchor: closed, not reopened
       document.addEventListener("click", (c) => { if (anchor.contains(c.target as Node)) { c.stopPropagation(); c.preventDefault(); } }, { capture: true, once: true });
@@ -84,7 +86,9 @@ function floating(el: HTMLElement, onClose?: () => void, anchor?: HTMLElement) {
     }
   };
   document.addEventListener("keydown", key, true);
-  setTimeout(() => document.addEventListener("pointerdown", outside, true)); // not the click that opened it
+  // Not the click that opened it. Closed before this runs (an item picked at once), it must not listen at all: a
+  // leftover listener would take the next press on the button for closing this menu and swallow its click.
+  setTimeout(() => { if (!closed) document.addEventListener("pointerdown", outside, true); });
   openMenu = { el, close };
   return close;
 }

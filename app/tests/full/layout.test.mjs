@@ -169,6 +169,12 @@ step("a second press closes a menu its button opened; the code's line count foll
     await page.click(button);
     await page.waitForSelector(menu, { timeout: 5000 });
     await page.keyboard.press("Escape");
+    // Opened and closed at once (before its click-outside listener would start): the next press still opens it.
+    await page.evaluate((b) => { document.querySelector(b).click(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); }, button);
+    await page.click(button);
+    const opened = await page.waitForSelector(menu, { timeout: 3000 }).then(() => true, () => false);
+    check(opened, `${button}: a menu closed at once leaves nothing behind that eats the next press`);
+    await page.keyboard.press("Escape");
   }
   const lines = () => page.$eval("#code-lines", (e) => e.textContent);
   const n = await page.evaluate(() => window.caad.editor.view.state.doc.lines);
