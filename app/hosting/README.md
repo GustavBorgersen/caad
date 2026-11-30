@@ -26,8 +26,12 @@ No server-side code, database or build step is needed. To update, replace the fo
 
   Most servers (nginx, Apache, Caddy) know these except sometimes `.mjs` and `.whl`. Some servers refuse
   extensions they don't know (IIS): `web.config` in this folder adds them for IIS; other servers ignore it.
-- **Caching (optional).** Everything under `kernel/` and `assets/` has versioned names and can be cached
-  for a long time; `index.html` should not be cached, so a new release shows up on reload.
+- **Caching.** Everything under `kernel/` and `assets/` has versioned names and can be cached for a long
+  time. Everything else (`index.html`, `caad_kernel.py`, `caad.py`, `agent/`) keeps its name from release to
+  release and should be revalidated on every request (`Cache-Control: no-cache`), so a new release shows up on
+  reload. `web.config` sets this for IIS. The page loads its own Python files with its version in the URL and
+  checks them: if a cache still serves an older copy, the kernel stops with a message saying so, instead of
+  failing later in strange ways (an old kernel with a new page).
 
 ## Agent
 
@@ -36,5 +40,7 @@ with `--allow-origin` set to this server's address, so the bridge accepts this p
 
 ## Check it works
 
-Open the page: after about a minute the bracket example appears. If the kernel fails to start, the message
-names the file that couldn't be downloaded (often a MIME type or a filter in front of the server).
+Open the page: after about a minute the bracket example appears. The settings menu (the gear, top right) shows
+the version running, e.g. `CAAD v0.4.0 · #21 · 4caa828`: the release, the pull request it ends with and the
+commit. If the kernel fails to start, the message names the file that couldn't be downloaded (often a MIME type
+or a filter in front of the server), or the file that is from another version (a cache: see Caching).

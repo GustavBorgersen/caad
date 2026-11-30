@@ -96,6 +96,8 @@ step("the selection survives a rebuild", async () => {
 step("the dark theme recolours the page and the view", async () => {
   const before = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   await page.click("#settings");
+  const version = await page.$eval(".settings-menu .version", (e) => e.textContent);
+  check(/^CAAD .*[0-9a-f]{7}/.test(version) && version.includes(await page.evaluate(() => window.caad.version.label)), "the settings menu shows the version running", version);
   await page.click('[data-theme-choice="dark"]');
   await page.keyboard.press("Escape");
   const after = await page.evaluate(() => [document.documentElement.dataset.theme, getComputedStyle(document.body).backgroundColor]);
