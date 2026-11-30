@@ -14,6 +14,7 @@ import { RegionPicker } from "./regions";
 import { renderSelection } from "./selection";
 import { newPartSource, num } from "./sketch-code";
 import { folderProblem } from "./browser";
+import { VERSION } from "./version";
 import { Sketcher, TOOLS } from "./sketcher";
 import { setTheme, themeChoice, type ThemeChoice } from "./theme";
 import { focusedFeature, markCursor, renderTimeline, type AddKind } from "./timeline";
@@ -1145,12 +1146,14 @@ $("redo").onclick = () => redo();
 refreshUndo();
 
 $("settings").innerHTML = icon("settings");
+document.querySelector<HTMLElement>(".brand")!.title = `CAAD ${VERSION.label}${VERSION.date ? ` (${VERSION.date})` : ""}`;
 $("settings").onclick = () => {
   const choice = themeChoice();
   const el = document.createElement("div");
   el.innerHTML = `<div class="h">Theme</div><div class="seg">${(["system", "light", "dark"] as ThemeChoice[]).map((c) =>
     `<button data-theme-choice="${c}" aria-pressed="${c === choice}">${icon(c === "system" ? "monitor" : c === "light" ? "sun" : "moon")}${c[0].toUpperCase() + c.slice(1)}</button>`).join("")}</div>
-    <hr><button class="it" data-sheet>${icon("keyboard")}<span class="l">Keyboard shortcuts</span><kbd>?</kbd></button>`;
+    <hr><button class="it" data-sheet>${icon("keyboard")}<span class="l">Keyboard shortcuts</span><kbd>?</kbd></button>
+    <hr><div class="version" title="The version of CAAD running: the pull request it came in with, and its commit">CAAD ${esc(VERSION.label)}${VERSION.date ? ` · ${esc(VERSION.date)}` : ""}</div>`;
   const { el: pop, close } = popover($("settings"), el, "settings-menu");
   pop.style.left = `${Math.min(parseFloat(pop.style.left), innerWidth - pop.offsetWidth - 8)}px`;
   pop.querySelectorAll<HTMLButtonElement>("[data-theme-choice]").forEach((b) => {
@@ -1213,4 +1216,4 @@ startUp();
 
 // For tests and debugging in the console.
 Object.assign(window, { caad: { editor, viewer, kernel, state, rebuild, openPart, applyCode, agents, sketcher, startSketch, editFeature, featureDialog,
-  regionPicker: () => regionPicker, files, history, refresh: refreshBrowser, undo, redo, commands: { run, command, currentMode, tooltip }, lastMessage, setWorkspace, examples, setTab } });
+  version: VERSION, regionPicker: () => regionPicker, files, history, refresh: refreshBrowser, undo, redo, commands: { run, command, currentMode, tooltip }, lastMessage, setWorkspace, examples, setTab } });
