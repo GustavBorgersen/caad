@@ -104,6 +104,10 @@ body.rail-hidden #rail { visibility: hidden; }
 .rail-foot .i { width: 14px; height: 14px; }
 #toggle-left { position: fixed; left: 6px; top: 62px; z-index: 3; display: none; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); }
 body.rail-hidden #toggle-left { display: grid; }
+/* The code pane's tab when it is folded away: at the view's right edge, under the view cube (mirrors #toggle-left) */
+#toggle-code { position: absolute; top: 110px; right: 14px; z-index: 3; display: none; gap: 4px; width: auto; height: 30px; padding: 0 10px 0 6px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: var(--fs-s); font-weight: 600; color: var(--text); }
+#toggle-code .i { transform: rotate(180deg); width: 16px; height: 16px; color: var(--muted); }
+body.code-hidden:not(.docked) #toggle-code { display: flex; align-items: center; }
 
 /* workspace box */
 .ws { display: flex; align-items: center; gap: 8px; width: calc(100% - 20px); margin: 2px 10px 6px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: none; text-align: left; }
@@ -257,7 +261,7 @@ body.rail-hidden #toggle-left { display: grid; }
 .recent .go { margin-left: auto; font-size: var(--fs-s); font-weight: 600; color: var(--accent-text); }
 body.no-workspace .commands { opacity: .4; pointer-events: none; }
 body.no-workspace main { grid-template-columns: 0 minmax(0, 1fr) auto; }
-body.no-workspace #rail, body.no-workspace #viewcube, body.no-workspace #toggle-left { display: none !important; }
+body.no-workspace #rail, body.no-workspace #viewcube, body.no-workspace #toggle-left, body.no-workspace #toggle-code { display: none !important; }
 body.no-workspace #overlay { top: auto; bottom: 14px; transform: translateX(-50%); }
 
 /* --- Dock: a dialog, or the code ----------------------------------------------------------------------- */

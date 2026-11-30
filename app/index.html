@@ -22,7 +22,6 @@
     <button id="undo" class="icon-btn" disabled></button>
     <button id="redo" class="icon-btn" disabled></button>
     <button id="agent-button" class="agent-pill" title="Connect an agent (Claude Code)"><span class="dot"></span><span class="name">Agent</span></button>
-    <button id="toggle-code" class="icon-btn"></button>
     <button id="settings" class="icon-btn" title="Settings: theme, keyboard shortcuts"></button>
   </header>
   <main>
@@ -48,6 +47,7 @@
     <button id="toggle-left" class="icon-btn" title="Show the files and timeline"></button>
     <div id="view">
       <div id="viewcube" title="Click a face, edge or corner to look from there"></div>
+      <button id="toggle-code" class="icon-btn" title="Show the code · Ctrl+J"></button>
       <div id="sketch-status" hidden></div>
       <div id="overlay">Loading the CAD kernel…</div>
       <div id="start" hidden></div>
@@ -63,7 +63,7 @@
       <div id="project-panel" class="dock-panel" hidden></div>
       <section id="code">
         <div class="resize" title="Drag to resize"></div>
-        <div class="panel-head"><span id="code-icon"></span><span id="file-name"></span><span id="code-lines" class="lines"></span><button id="close-code" class="icon-btn" title="Hide the code"></button></div>
+        <div class="panel-head"><span id="code-icon"></span><span id="file-name"></span><span id="code-lines" class="lines"></span><button id="close-code" class="icon-btn" title="Hide the code · Ctrl+J"></button></div>
         <div id="editor"></div>
         <div id="error" hidden></div>
       </section>

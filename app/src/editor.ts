@@ -46,6 +46,8 @@ export class Editor {
   private silent = false;
   private marks: Marks = { error: null, feature: null, agent: [] };
   onChange: (text: string) => void = () => {};
+  /** The number of lines, after every change (typed, or the file replaced). */
+  onLines: (lines: number) => void = () => {};
   /** The line the cursor is on while the code has the focus (null when it loses it). */
   onCursor: (line: number | null) => void = () => {};
 
@@ -61,6 +63,7 @@ export class Editor {
           marksField,
           EditorView.updateListener.of((u) => {
             if (u.docChanged && !this.silent) this.onChange(u.state.doc.toString());
+            if (u.docChanged) this.onLines(u.state.doc.lines);
             if (u.selectionSet || u.focusChanged || u.docChanged) this.onCursor(u.view.hasFocus ? u.state.doc.lineAt(u.state.selection.main.head).number : null);
           }),
         ],

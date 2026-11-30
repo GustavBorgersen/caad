@@ -54,7 +54,11 @@ function place(el: HTMLElement, x: number, y: number) {
   el.style.top = `${Math.max(8, Math.min(y, innerHeight - r.height - 8))}px`;
 }
 
-function floating(el: HTMLElement, onClose?: () => void) {
+/**
+ * Show a floating element until a click elsewhere, Esc or close(). `anchor`: the button that opened it; pressing it
+ * again closes it, like a toggle (its click would otherwise open it again right after the press closed it).
+ */
+function floating(el: HTMLElement, onClose?: () => void, anchor?: HTMLElement) {
   closeMenu();
   const close = () => {
     el.remove();
@@ -63,7 +67,13 @@ function floating(el: HTMLElement, onClose?: () => void) {
     if (openMenu?.el === el) openMenu = null;
     onClose?.();
   };
-  const outside = (e: Event) => { if (!el.contains(e.target as Node)) close(); };
+  const outside = (e: Event) => {
+    if (el.contains(e.target as Node)) return;
+    close();
+    if (anchor?.contains(e.target as Node)) { // swallow the click that follows on the anchor: closed, not reopened
+      document.addEventListener("click", (c) => { if (anchor.contains(c.target as Node)) { c.stopPropagation(); c.preventDefault(); } }, { capture: true, once: true });
+    }
+  };
   const key = (e: KeyboardEvent) => {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); return; }
     const items = [...el.querySelectorAll<HTMLButtonElement>("button.it:not(:disabled)")];
@@ -91,7 +101,7 @@ export function menu(at: { x: number; y: number } | HTMLElement, sections: MenuS
   el.className = `menu${opts.className ? ` ${opts.className}` : ""}`;
   el.setAttribute("role", "menu");
   el.innerHTML = menuHtml(sections.filter((s) => s.items.length));
-  const close = floating(el, opts.onClose);
+  const close = floating(el, opts.onClose, at instanceof HTMLElement ? at : undefined);
   for (const b of el.querySelectorAll<HTMLButtonElement>("button.it")) {
     const [i, j] = b.dataset.i!.split(".").map(Number);
     const it = sections.filter((s) => s.items.length)[i].items[j] as Exclude<MenuItem, "-">;
@@ -108,7 +118,7 @@ export function popover(anchor: HTMLElement, content: string | HTMLElement, clas
   const el = document.createElement("div");
   el.className = `menu popover${className ? ` ${className}` : ""}`;
   if (typeof content === "string") el.innerHTML = content; else el.append(content);
-  const close = floating(el);
+  const close = floating(el, undefined, anchor);
   const r = anchor.getBoundingClientRect();
   place(el, r.left, r.bottom + 4);
   return { el, close };

@@ -145,12 +145,50 @@ step("a feature's dialog colours only what its preview changes", async () => {
   check(await page.evaluate(() => window.caad.viewer.fresh.size === 0), "closed: no preview colour left");
 });
 
-step("the code pane is closed at first; Ctrl+J opens it", async () => {
-  check(await page.evaluate(() => document.body.classList.contains("code-hidden")), "closed by default");
+step("the code pane is closed at first: a Code tab at the view's edge opens it, its chevron folds it; Ctrl+J toggles", async () => {
+  const hidden = () => page.evaluate(() => document.body.classList.contains("code-hidden"));
+  const tab = () => page.$eval("#toggle-code", (b) => getComputedStyle(b).display !== "none" && b.textContent.trim());
+  check((await hidden()) && (await tab()) === "Code", "closed by default; the view's edge shows a Code tab", await tab());
+  await page.click("#toggle-code");
+  check(!(await hidden()) && (await tab()) === false, "the tab opens the code, and goes");
+  await page.click("#close-code");
+  check((await hidden()) && (await tab()) === "Code", "the pane's chevron folds it away again");
   await page.mouse.click(...(await canvasAt(0.95, 0.95)));
   await page.keyboard.down("Control"); await page.keyboard.press("j"); await page.keyboard.up("Control");
   check(await page.evaluate(() => !document.body.classList.contains("code-hidden") && getComputedStyle(document.getElementById("code")).display !== "none"), "Ctrl+J shows it");
   await app.shot("layout-1.png");
+});
+
+step("a second press closes a menu its button opened; the code's line count follows typing; the only project folds", async () => {
+  for (const [button, menu] of [["#settings", ".settings-menu"], ["#crumb", ".parts-menu"]]) {
+    await page.click(button);
+    await page.waitForSelector(menu, { timeout: 5000 });
+    await page.click(button);
+    await sleep(200);
+    check((await page.$$(menu)).length === 0, `${button}: pressed again, its menu closes (and doesn't reopen)`);
+    await page.click(button);
+    await page.waitForSelector(menu, { timeout: 5000 });
+    await page.keyboard.press("Escape");
+  }
+  const lines = () => page.$eval("#code-lines", (e) => e.textContent);
+  const n = await page.evaluate(() => window.caad.editor.view.state.doc.lines);
+  check((await lines()) === `${n} lines`, "the count shows the code's lines", await lines());
+  const g = await gen();
+  await page.evaluate(() => { const v = window.caad.editor.view; v.dispatch({ changes: { from: v.state.doc.length, insert: "\n# one more\n" } }); });
+  check((await lines()) === `${n + 2} lines`, "typing two lines: the count follows at once", await lines());
+  await waitBuild(g);
+  const g2 = await gen();
+  await page.evaluate(() => window.caad.undo());
+  await waitBuild(g2);
+  check((await lines()) === `${n} lines`, "and after Undo replaces the text", await lines());
+  await page.click("#tab-files");
+  const parts = () => page.$$eval("#parts li.file", (l) => l.length);
+  const shown = await parts();
+  await page.click("#parts li.project");
+  check(shown > 0 && (await parts()) === 0, "a click on the project folds it, though it is the only one and holds the open part", { shown, after: await parts() });
+  await page.click("#parts li.project");
+  check((await parts()) === shown, "and a second click opens it again");
+  await page.click("#tab-timeline");
 });
 
 step("code and timeline: F2 renames a feature and its uses; the cursor in the code marks its row; Delete on a row", async () => {

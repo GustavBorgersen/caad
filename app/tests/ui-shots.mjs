@@ -23,7 +23,7 @@ try {
   await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.6);
   await page.screenshot({ path: join(OUT, "ui-2-sketch.png") });
   await page.click("#sketch-panel button[title^='Leave']");
-  await page.click("#toggle-code");
+  await page.keyboard.down("Control"); await page.keyboard.press("j"); await page.keyboard.up("Control"); // show the code
   await page.click("#collapse-left");
   await new Promise((r) => setTimeout(r, 300));
   await page.screenshot({ path: join(OUT, "ui-3-compact.png") });
