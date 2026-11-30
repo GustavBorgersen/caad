@@ -1,13 +1,17 @@
 # CAAD — Roadmap
 
-**Date:** 2026-11-24, updated 2026-11-28
+**Date:** 2026-11-24, updated 2026-11-30
 **Replaces:** [03 — MVP plan](03-mvp-plan.md) (completed)
 
 ## Where we are
 
 Phase 1 is done. You open a folder (a workspace of projects) and see a part with its timeline; rollback, errors at the failing feature and editing all work, and edits from you or the agent rebuild in about a second. Features are read back from the code into dialogs with a live preview and patched surgically; sketches are constrained (PlaneGCS) and edited in a sketch editor with dimensions, part edges, trim, fillet, mirror and patterns; planes, revolve axes and extruding the part's own faces are in. Parts export to STEP and STL. An agent (Claude Code) connects through a small bridge program and gets everything else from the page: docs, API lookup, running code, editing parts and features, selection, highlight and render.
 
-Phase 1.5 is done too (2026-11-28): one designed tool, with a command registry behind the toolbar, keys and context menus, CAAD's own dialogs and messages, undo for every change, light and dark themes, the new layout and view, and code and timeline that map one to one (names, rename, a paragraph per feature, cross-highlighting). Next is phase 2, parts and mates ([08](08-parts-and-mates.md)).
+Phase 1.5 is done too (2026-11-28): one designed tool, with a command registry behind the toolbar, keys and context menus, CAAD's own dialogs and messages, undo for every change, light and dark themes, the new layout and view, and code and timeline that map one to one (names, rename, a paragraph per feature, cross-highlighting).
+
+Polish since (2026-11-30, PRs #19–#30 and the fixes after them): the sketch editor's thicker lines with hover and selection halos; a sketch's regions selected in the view first, then *Extrude* or *Revolve*; *View normal to* (<kbd>N</kbd>) in a sketch; *Reverse X* / *Reverse Y* on planes; the dimension tool showing its value as soon as it's picked; undo inside the sketch editor and a code undo that stays in its own file; the selection chip with measurements first; the top bar's menu of parts; an Onshape-like orbit about the point under the pointer; the build's version in settings, with the kernel's files checked against it; a hint for Brave's folder flag. The context menu opens when the right button comes up (Chrome on Linux sends its event on the press, so a right drag opened it), and selected edges draw correctly on GPUs that mishandle per-vertex colours in wide lines.
+
+Next is phase 2, parts and mates ([08](08-parts-and-mates.md)).
 
 ## Goal from here
 

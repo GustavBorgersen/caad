@@ -220,14 +220,14 @@ Each exists once and is reused (goal 7). The mock-ups show them all:
 - **Shading:**
   - A `MeshStandardMaterial` (metalness 0, roughness about 0.6), lit by a hemisphere light and one key light from the upper left front, as the mock-ups' renders.
   - The face colour is the state's `-hi` token; the lights produce the `-lo` side. (The mock-ups' facets come from their coarse mesh; the app keeps its fine mesh with smooth normals.)
-- **Edges:** every B-rep edge as a 1 px line in `--edge` (no seams, no silhouettes), hidden edges not drawn. Hovered and selected edges are drawn wide (3 px) in their state colours, as today's marked edges.
+- **Edges:** every B-rep edge as a 1 px line in `--edge` (no seams, no silhouettes), hidden edges not drawn. Hovered and selected edges are drawn wide (3 px) in their state colours, as today's marked edges: one wide line per colour, as per-vertex colours in three.js's wide lines draw stray lines on some GPUs (Intel HD 4400 with Mesa, in Chrome on Linux).
 - **Sketch mode:**
   - The part fades: the part tokens are mixed about 80 % towards `--panel`, and its edges drawn in `--cons`.
   - The sketch is drawn on top, the view normal to it.
   - Dimensions are text with a halo in `--panel`, not boxes.
   - Points drawn on their own are rings; the origin is a dot with the X and Y axes.
 - **Planes** in `--plane`, and unused sketches in `--sk` (today's purple and blue would clash with the agent and the selection).
-- **Moving the view** (Onshape-like): a left drag tumbles freely about the point of the part (or a sketch region) under the pointer where the drag starts, else the view's centre, with no fixed up, so the view rolls over the top; a right drag pans; the wheel zooms. A left click without moving still selects.
+- **Moving the view** (Onshape-like): a left drag tumbles freely about the point of the part (or a sketch region) under the pointer where the drag starts, else the view's centre, with no fixed up, so the view rolls over the top; a right drag pans; the wheel zooms. A left click without moving still selects; a right click without moving opens the context menu when the button comes up (not on the browser's `contextmenu` event, which Chrome on Linux sends on the press, before a drag can be told apart).
 - **View cube:** top right, 64 px, on `--panel` at 70 % with a `--line` border. Clicking a face, edge or corner turns the camera there (250 ms; instant with *reduce motion*). <kbd>F</kbd> fits and <kbd>N</kbd> views normal to the selection (doc 09).
 
 ## What changes in the app (1.5e, 1.5f)

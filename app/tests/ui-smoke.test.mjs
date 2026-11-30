@@ -80,6 +80,21 @@ step("shift-click adds a second face", async () => {
   check(/^\d+ (face|edge)s?( \+ \d+ (face|edge)s?)? \| [\d,.]+ mm apart/.test(await panel()), "the chip shows both, and how far apart they are", await panel());
 });
 
+step("selected edges are wide lines of one colour each (vertex colours draw stray lines on some GPUs)", async () => {
+  const marked = await page.evaluate(() => {
+    const v = window.caad.viewer;
+    const keep = v.selection;
+    v.hovered = null; v.agent = [];
+    v.selection = [{ kind: "edge", index: 0 }, { kind: "edge", index: 1 }];
+    v.recolor();
+    const m = v.marked.map((l) => ({ vertexColors: l.material.vertexColors, color: l.material.color.getHexString() }));
+    v.selection = keep;
+    v.recolor();
+    return m;
+  });
+  check(marked.length === 1 && !marked[0].vertexColors, "one wide line object for the selection, without vertex colours", marked);
+});
+
 step("the selection survives a rebuild", async () => {
   const [x, y] = await canvasAt(0.33, 0.72);
   await page.mouse.click(x, y); // back to one face
