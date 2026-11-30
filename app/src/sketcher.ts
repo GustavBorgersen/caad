@@ -254,6 +254,7 @@ export class Sketcher implements PointerTool {
     if (!s) return null;
     to.push({ session: this.session, label: s.label });
     this.session = s.session;
+    if (this.editing === PENDING) this.measuring = []; // a new dimension being typed goes with the step
     this.editing = null;
     const ids = new Set([...this.model.entities.map((e) => e.id), ...this.model.constraints.map((c) => c.id)]);
     for (const id of [...this.selected]) if (!ids.has(id)) this.selected.delete(id);

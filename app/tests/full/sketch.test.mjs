@@ -392,6 +392,7 @@ with BuildPart() as wedge:
   await page.keyboard.press("Enter");
   await idle();
   check((await sketchSrc()).includes("c.length(line1, 12)") && !(await input()), "typed and Enter: c.length(line1, 12), the field gone");
+  check(/Undo: length 12/.test(await page.$eval("#undo", (b) => b.title)), "one step to undo, named after it", await page.$eval("#undo", (b) => b.title));
   check(await uncovered(-6, 15), "line1's length label sits beside it too (#12)");
   await clickAt(30, 0); // the bottom corners, right then left: the second makes a distance
   check(!(await input()), "one point: nothing to show yet");
