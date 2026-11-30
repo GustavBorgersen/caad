@@ -425,7 +425,6 @@ async function openPart(path: string, rollback: number | null = null): Promise<B
   const text = await state.workspace.read(path);
   editor.setText(text);
   state.saved = text;
-  $("code-lines").textContent = `${text.split("\n").length} lines`;
   state.modified = await state.workspace.modified(path);
   if (!path.endsWith(".py")) { showCode(true); showNotPart(); return null; }
   statusLine(null);
@@ -817,12 +816,12 @@ async function saveTyping() {
   state.agent.delete(state.path);
   await state.workspace.write(state.path, text);
   state.modified = await state.workspace.modified(state.path);
-  $("code-lines").textContent = `${text.split("\n").length} lines`;
   refreshUndo();
   rebuild();
 }
 function flushTyping() { if (saveTimer) { clearTimeout(saveTimer); saveTyping(); } }
 editor.onCursor = (line) => cursorAt(line);
+editor.onLines = (n) => { $("code-lines").textContent = `${n} line${n === 1 ? "" : "s"}`; }; // follows typing and every change
 editor.onChange = () => {
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(saveTyping, SAVE_DELAY_MS);
@@ -1115,14 +1114,13 @@ showRail(remember("caad.railHidden") !== "1");
 
 function showCode(on: boolean) {
   document.body.classList.toggle("code-hidden", !on);
-  $("toggle-code").classList.toggle("on", on);
-  $("toggle-code").title = `${on ? "Hide" : "Show"} the code · Ctrl+J`;
   remember("caad.code", on ? "1" : "0");
   if (on) editor.view.requestMeasure();
 }
-$("toggle-code").innerHTML = icon("code");
-$("toggle-code").onclick = () => showCode(document.body.classList.contains("code-hidden"));
-$("close-code").innerHTML = icon("x");
+// Like the rail's: the pane's chevron folds it away to the right; folded, a tab at the view's right edge brings it back.
+$("toggle-code").innerHTML = `${icon("chevron")}<span>Code</span>`;
+$("toggle-code").onclick = () => showCode(true);
+$("close-code").innerHTML = icon("chevron");
 $("close-code").onclick = () => showCode(false);
 $("code-icon").innerHTML = icon("code");
 showCode(remember("caad.code") === "1"); // closed by default (docs/09)

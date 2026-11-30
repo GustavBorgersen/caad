@@ -47,6 +47,7 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 export class FilesPanel {
   private expanded = new Set<string>(); // project roots shown open
+  private shown: string | null = null; // the open part the tree last showed (its project is opened once)
   private known = new Set<string>(); // project roots seen (new ones open when they hold the open file)
 
   constructor(private el: HTMLElement, private host: FilesHost) {}
@@ -57,8 +58,10 @@ export class FilesPanel {
     const open = this.host.path();
     for (const p of idx.projects) {
       if (!this.known.has(p.root)) { this.known.add(p.root); if (idx.projects.length === 1) this.expanded.add(p.root); }
-      if (open && (p.root === "" || open.startsWith(p.root + "/"))) this.expanded.add(p.root);
+      // Opening a part shows its project; after that the project folds like any other (its chevron, ←/→).
+      if (open && open !== this.shown && (p.root === "" || open.startsWith(p.root + "/"))) this.expanded.add(p.root);
     }
+    this.shown = open;
     const rows: string[] = [];
     for (const p of idx.projects) rows.push(...this.projectRows(p));
     const folders = [...new Set(idx.loose.map((f) => dirOf(f.path)))];

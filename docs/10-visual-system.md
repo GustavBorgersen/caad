@@ -46,7 +46,7 @@ The mock-ups stay as the reference until 1.5e has moved their tokens into the ap
 - **Top bar:**
   - On the left: the name, then the open project and part. Clicking them opens a menu of the workspace's parts (the open project's first, the open part marked) to switch to, and *All files*, which opens the Files tab.
   - Then the mode's commands in one group, as icon and label buttons. A mode's primary action (*Finish* in a sketch) closes the group, filled with the accent colour.
-  - On the right: undo and redo, the agent's status (a dot and its name), the code toggle and settings (theme).
+  - On the right: undo and redo, the agent's status (a dot and its name) and settings (theme, the version).
   - Nothing else: build times go into the status line's tooltip.
 - **Rail:** one panel with a switch between **Files** (the workspace: its projects and their files by kind, doc 07) and **Timeline** (the open part's features, its parameters at the foot). The rail can be collapsed; in slice mode Timeline becomes **Plate** ([11](11-slicing.md)).
 - **View:** everything else.
@@ -258,4 +258,5 @@ What the first build does differently, or doesn't do yet:
 - **Feature names in the code** use CodeMirror's highlighting of definitions (`sk1 = …`, `as sk1`), in `--accent-text`; names used later in the code keep the text colour.
 - **The agent's connection dialog** stays a centred dialog (CAAD's own `<dialog>`, styled with the tokens): it's onboarding with long instructions, not a feature dialog.
 - **Undo inside the code** is CodeMirror's own while you type; Ctrl+Z outside the code steps through the file's history.
-- **The code pane** is closed by default and remembered, as doc 09 says; <kbd>Ctrl</kbd>+<kbd>J</kbd> toggles it.
+- **The code pane** is closed by default and remembered, as doc 09 says; <kbd>Ctrl</kbd>+<kbd>J</kbd> toggles it. Like the rail, its header's chevron folds it away, and folded, a *‹ Code* tab at the view's right edge (under the view cube) brings it back.
+- **Menus and popovers opened from a button** (settings, the parts menu, *New*, the workspace switcher) close when the button is pressed again.
