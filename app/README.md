@@ -37,7 +37,7 @@ The first start takes about a minute while the CAD kernel loads (see `../docs/02
 | `src/agent.ts` / `src/tools.ts` | Connection to the local bridge; the agent's tools, answered by the page |
 | `src/agent-dialog.ts` | Agent button and setup dialog (bridge download, `claude mcp add` line) |
 | `src/sketcher.ts` | Sketch editor for constrained sketches: tools (in the top bar), snapping, dragging with live PlaneGCS solving, its docked panel; every action is a kernel code edit (`sketch_action`) |
-| `public/agent/guide.md` | build123d guide for the agent (every example is tested) |
+| `public/agent/guide.md` | The agent's guide: working in CAAD, modelling guidelines, build123d, several parts (every example is tested) |
 
 ## Tests
 

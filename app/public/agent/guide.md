@@ -1,14 +1,15 @@
-# CAAD guide to build123d
+# CAAD guide for agents
 
-How to work in CAAD, and a compact guide to build123d. It comes from the page, so it matches the CAAD the user has open; every example is tested against the build123d version the page runs. For exact signatures use `api_help`.
+How to work in CAAD, how to model well, and a compact guide to build123d. It comes from the page, so it matches the CAAD the user has open; every example is tested against the build123d version the page runs. For exact signatures use `api_help`. **Read it all once (topic `all`) before your first change in a session**; later, look up single sections by name.
 
 How to work:
 - Start with `get_status`; `list_parts` shows the user's projects and where things go.
-- Change parts with `write_part` (whole file) or `edit_part` (exact replacement). Both save, rebuild and return the result: check it, and fix errors before you answer. Use `render` to look at the result when shape matters.
+- Change parts with `write_part` (whole file) or `edit_part` (exact replacement); change a feature's arguments with `edit_feature`. All save, rebuild and return the result: check it, and fix errors before you answer.
 - When the user says "this", "these edges", "here": call `get_selection` and use the verified selectors it returns. To show what you mean, use `highlight`.
-- Try uncertain code with `run_snippet` first; it changes nothing.
+- Try uncertain code with `run_snippet` first; it changes nothing. It also loads other parts (`load_part`) to check how they fit: see *Several parts*.
+- Look at what you made with `render`: another part, several shapes together, a section or a close-up, without changing the user's view (*Checking your work*).
 - `export_part` writes STEP or STL into the project's `exports/`.
-- Follow the conventions in *Part files* below: the user's timeline and the GUI's dialogs and sketch editor depend on them.
+- Follow the conventions in *Part files* and the *Modelling guidelines*: the user's timeline, the GUI's dialogs and sketch editor, and the quality of what you hand over depend on them.
 
 ## Part files
 
@@ -38,6 +39,45 @@ with BuildPart() as plate:
 - Use parameters for dimensions the user may want to change. Units are millimetres.
 - Select geometry with selectors (`part.edges().filter_by(Axis.Z)`), never with fixed indices.
 - Don't call `show()`, exporters or viewers — the page shows the part (`export_part` exports).
+
+## Modelling guidelines
+
+The baseline for every part you make or change.
+
+**Know the design intent first.** What does the part do, what does it attach to or hold, how is it made (3D printed? which way up?), and which dimensions matter? Ask the user when that's unclear and the answer changes the model; otherwise choose sensible defaults and say which.
+
+**Parameters carry the intent.**
+- Every dimension the user may change is a named parameter at the top (`inner_w`, `clearance`, not `w2`); values that follow from others are expressions (`outer_w = inner_w + 2 * wall`), never retyped numbers.
+- Dimensions shared by parts that fit together live in the project's `params.py`, so the parts can't drift apart.
+- Centre symmetric parts on the origin; place features relative to parameters, not at magic coordinates.
+
+**Build in a sensible order**, so later features survive changes to earlier ones:
+1. The main body: a fully constrained sketch extruded or revolved (or a primitive for a plain block).
+2. Features that add or remove material: bosses, pockets, cut-outs, shells (`offset`).
+3. Holes.
+4. Fillets and chamfers last: they depend on edges every earlier feature can change.
+5. Cosmetics (text, artwork) at the very end.
+
+**Make features the user can edit.** Prefer the forms in *Features the user can edit in dialogs* and constrained sketches with 0 degrees of freedom (`get_timeline` shows what's left), so the user can change them in the GUI. One feature per statement, with a short comment when its purpose isn't obvious (`# snap ridges, halfway up the lip`).
+
+**Reference geometry robustly.** Selectors by geometry (`sort_by`, `group_by`, `filter_by`), checked with `run_snippet` or `highlight` before you use them; `Select.LAST` only right after the feature that made the edges. When a face's orientation is unclear, sketch on a named plane (`pl1 = Plane.XY.offset(height)`).
+
+**Check every change** (*Checking your work*): read the build result, check that volume and size are plausible, `render` from a view that shows the change (a section for insides, a region for small details), and check fits between parts (*Several parts*).
+
+**Design for 3D printing (FDM)** unless the user says otherwise. Defaults for a 0.4 mm nozzle and PLA/PETG; follow the user's printer and material when they give them:
+
+| What | Default |
+| :-- | :-- |
+| Walls | 2 mm for boxes and enclosures; never under 1.2 mm (3 lines). Smallest feature 0.8 mm |
+| Overhangs | Up to 45° from vertical print without support; bridges up to about 10 mm. Round holes in vertical walls up to about 8 mm are fine; bigger ones as a teardrop or with a flat top |
+| Orientation | The largest flat face on the bed. Model the part as it's used and say which face goes down, or model it as printed and say so in the file's docstring |
+| Bed edges | A 0.4–0.6 mm chamfer against elephant's foot, not a fillet (a fillet on the bed overhangs) |
+| Fits (gap per side) | Press 0.1 mm, snug or friction 0.2 mm, sliding 0.3 mm, loose 0.4–0.5 mm. Small holes print about 0.1–0.2 mm undersize |
+| Snap fits | A round-profile ridge pushing 0.2–0.4 mm past its partner, on the most flexible spot (the middle of a long wall), with a slightly bigger groove to click into |
+| Text, artwork | Engraved or raised 0.4–0.6 mm; strokes at least 0.8 mm (two nozzle widths) |
+| Screws | Heat-set inserts or nut traps rather than printed small threads (M3 insert: a 4.0–4.2 mm hole) |
+
+**Work with the user.** They see every change. Work in small steps, say what you changed and the numbers that matter, keep their code style, and touch only the files they asked about. Ask when a choice is theirs (looks, which side, how tight); otherwise decide and say so.
 
 ## Builder mode
 
@@ -275,6 +315,57 @@ with BuildPart() as plate:
 - Nested location blocks multiply; locations apply to objects created directly inside them.
 - In algebra style (outside builders) `Pos(x, y, z) * Box(1, 2, 3)` and `Rot(0, 0, 45) * shape` move shapes.
 
+## Checking your work: snippets and renders
+
+`run_snippet` runs Python in the page's kernel and changes nothing. `from build123d import *` is done; the open part's names after its last build are there (its builder, its parameters), `part` is its shape, and `load_part("<workspace path>")` builds any other part file (*Several parts*). The last expression's value is returned; shapes are summarised (type, volume, bounding box).
+
+```python snippet
+top = bracket.faces().sort_by(Axis.Z)[-1]       # try a selector before using it
+print(top.area, top.center())
+part.bounding_box().size                         # the open part's size
+```
+
+`render` returns a picture. Nothing you render changes the user's view, open part or selection:
+
+| Argument | What |
+| :-- | :-- |
+| `view` | `current` (the user's camera; with nothing else it shows exactly what the user sees, selection and highlights included), `iso`, `front`, `back`, `top`, `bottom`, `left`, `right` |
+| `path` | Another part file, by its workspace path, without opening it |
+| `snippet` | Code whose last expression is a shape or a list of shapes, e.g. `[part, Location((0, 0, 44), (180, 0, 0)) * load_part("box/parts/lid.py")]`. Each shape gets its own colour, in order: grey, blue, violet, teal, amber |
+| `section` | `{"plane": "XY" \| "XZ" \| "YZ", "offset": mm}`: cuts through the middle of what's framed (plus the offset) and keeps the half whose cut faces the camera. Cut faces are a flat fill in a contrasting shade (dark in the light theme, light in the dark one). For walls, grooves, ridges, fits |
+| `region` | `[x0, y0, z0, x1, y1, z1]`: frames that box, for small details |
+| `zoom` | `2` = twice as close as fitting everything |
+| `width`, `height` | Pixels (default 800 × 600; up to 2000) |
+
+Render after every change to the shape, from a view where the change is visible: a feature on the front with `view: "front"`, a snap ridge with a section through it and a `region` around it.
+
+## Several parts: fit and clearance
+
+Parts that fit together (a box and its lid, a shaft and its bearing) are separate part files. Check them together in a snippet: `load_part(path)` builds a part file of the workspace (a workspace path, as `list_parts` shows it, written as a plain string) with its own project's shared code, and returns its shape. Place copies with `Location((x, y, z), (rx, ry, rz)) * shape` (mm, then degrees about X, Y and Z); the original stays where it was modelled.
+
+```python snippet
+bracket = load_part("caad-examples/parts/bracket.py")
+plate = load_part("caad-examples/parts/plate.py")
+
+on_top = Location((0, -10, 8)) * plate              # the plate laid on the bracket's base
+print("overlap:", round((bracket & on_top).volume, 2), "mm³")   # 0: they don't collide
+print("gap:", round(bracket.distance_to(on_top), 3), "mm")      # 0 when touching or overlapping
+```
+
+- **Overlap** `(a & b).volume`: 0 means the parts don't collide. A press or snap fit overlaps on purpose, by a small amount.
+- **Gap** `a.distance_to(b)`: the smallest distance between them, 0 when they touch or overlap. Use it to check a clearance.
+- **Moving parts and snap fits**: move one part along its path in steps and watch the overlap; where it starts, the parts collide. A snap-fit lid should overlap 0 when closed and a little on the way (that is how hard it snaps); pushing on a lid is a step along Z towards closed.
+
+```python snippet
+plate = load_part("caad-examples/parts/plate.py")
+for y in (-10, -5, 0, 5):                            # slide the plate towards the bracket's wall
+    moved = Location((0, y, 8)) * plate
+    print(f"y = {y}: overlap {(part & moved).volume:.0f} mm³")
+```
+
+- **Look at it**: `render` with a `snippet` of the placed parts, and a `section` through the joint.
+- Selectors work on loaded parts as on any shape: `load_part("box/parts/lid.py").faces().sort_by(Axis.Z)[0]`.
+
 ## Common mistakes
 
 - **Fillet fails**: radius too big for the adjacent faces, or the edges were already changed by a cut. Try a smaller radius, fillet earlier in the timeline, or select fewer edges.
@@ -282,4 +373,5 @@ with BuildPart() as plate:
 - **Selector picks the wrong thing**: check it with `run_snippet` (e.g. `len(part.edges().filter_by(Axis.Z))`) or show it to the user with `highlight` before using it.
 - **Sketch on a face is rotated unexpectedly**: a face's local X axis may not match the global one; position with `Locations` inside the sketch and check with `render`.
 - **Sketch fillet fails with "Vertex must connect exactly two edges"**: `vertices()` also returned a circle's seam point. Fillet the corners before adding circles, or select only the corners.
+- **Sketch on `Plane.XZ` faces the other way**: `Plane.XZ` faces −Y (its sketch x is the part's X, its y is Z), so `Plane.XZ.offset(d)` is at Y = −d: right for the front (−Y) face. Check a plane with `run_snippet` (`pl.origin`, `pl.z_dir`).
 - **Units** are millimetres; angles are degrees.

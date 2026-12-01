@@ -88,7 +88,21 @@ async function run() {
     const after = await page.evaluate(() => window.caad.state.path);
     check(before === after, "render path does not switch the user's open part", { before, after });
     r = await call("render", { snippet: "[part, Location((0, 0, 30)) * part]", section: { plane: "XZ" }, zoom: 1.5 });
-    check(image(r, "agent-render-snippet.png"), "render snippet shapes");
+    check(image(r, "agent-render-snippet.png") && /snippet: 2 shapes, each in its own colour/.test(r.text) && /section XZ/.test(r.text), "render snippet shapes, sectioned", r.text);
+    r = await call("render", { section: { plane: "YZ", offset: 5 }, view: "iso" });
+    check(image(r, "agent-render-section.png") && r.text.includes("section YZ +5 mm"), "a section of the open part", r.text);
+    r = await call("render", { region: [-30, -20, 0, 0, 20, 10], view: "top" });
+    check(image(r, "agent-render-region.png") && r.text.includes("region"), "a close-up of a region of the open part", r.text);
+    check(await page.evaluate(() => window.caad.state.path) === before, "none of them switch the user's open part");
+  });
+
+  step("several parts: load_part in snippets and renders", async () => {
+    let r = await call("run_snippet", { code: 'plate = load_part("caad-examples/parts/plate.py")\nprint(round(plate.volume, 1))\npart.distance_to(Location((0, 0, 100)) * plate)' });
+    check(!r.isError && /Output:\n4476\.8/.test(r.text) && /Value:/.test(r.text), "run_snippet loads another part of the project", r.text);
+    r = await call("run_snippet", { code: 'load_part("caad-examples/parts/nope.py")' });
+    check(r.isError && /no such part file in the workspace/.test(r.text), "an unknown path is an error that says so", r.text);
+    r = await call("render", { snippet: '[part, Location((0, 0, 60)) * load_part("caad-examples/parts/plate.py")]', view: "iso" });
+    check(image(r, "agent-render-load-part.png") && /2 shapes/.test(r.text), "render: two parts together", r.text);
   });
 
   step("the user clicks a face; the agent asks what it is", async () => {

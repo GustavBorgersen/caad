@@ -10,8 +10,10 @@ import { onThemeChange, reduceMotion, token } from "./theme";
 
 export type SketchPlane = { origin: number[]; x: number[]; y: number[]; z: number[] };
 export type RenderView = "current" | "iso" | "front" | "back" | "top" | "bottom" | "left" | "right";
-export type RenderSection = { plane: "XY" | "XZ" | "YZ"; offset?: number };
-export type RenderOptions = { view?: RenderView; width?: number; height?: number; zoom?: number; region?: [number, number, number, number, number, number]; section?: RenderSection };
+export type RenderOptions = { view?: RenderView; width?: number; height?: number; zoom?: number; region?: [number, number, number, number, number, number] };
+const VIEW_DIRS: Record<Exclude<RenderView, "current">, [number, number, number]> = {
+  iso: [1, -1.2, 0.9], front: [0, -1, 0], back: [0, 1, 0], top: [0, 0, 1], bottom: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0],
+};
 
 /** Takes over the pointer while sketching (the camera still orbits with drag, unless the tool takes it). */
 export interface PointerTool {
@@ -458,9 +460,7 @@ export class Viewer {
     offscreen.setSize(width, height, false);
     const cam = this.camera.clone();
     cam.aspect = width / height;
-    const dirs: Record<Exclude<RenderView, "current">, [number, number, number]> = {
-      iso: [1, -1.2, 0.9], front: [0, -1, 0], back: [0, 1, 0], top: [0, 0, 1], bottom: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0],
-    };
+    const dirs = VIEW_DIRS;
     if (view !== "current" && this.data && dirs[view]) {
       const [x0, y0, z0, x1, y1, z1] = this.data.bbox;
       const center = new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
@@ -489,11 +489,20 @@ export class Viewer {
     return offscreen.domElement.toDataURL("image/png").split(",")[1];
   }
 
-  /** Offscreen PNG from one or more meshes, without changing the user's scene/camera/open file. */
-  renderMeshes(meshes: Mesh[], { view = "current", width = 800, height = 600, zoom = 1, region, section }: RenderOptions = {}): string {
+  /** Which side of a section to keep for a view: the one whose cut faces the camera. */
+  sectionKeep(plane: "XY" | "XZ" | "YZ", view: RenderView): "below" | "above" {
+    const d = view === "current" ? this.camera.position.clone().sub(this.controls.target) : new THREE.Vector3(...VIEW_DIRS[view]);
+    const along = plane === "XY" ? d.z : plane === "XZ" ? d.y : d.x;
+    return along >= 0 ? "below" : "above";
+  }
+
+  /**
+   * Offscreen PNG of one or more meshes (each in its own colour; a section's cut faces darker), without changing
+   * the user's scene, camera or open part.
+   */
+  renderMeshes(meshes: Mesh[], { view = "current", width = 800, height = 600, zoom = 1, region }: RenderOptions = {}): string {
     if (!meshes.length) return this.renderImage(view, width, height);
     const offscreen = this.offscreenRenderer();
-    offscreen.localClippingEnabled = !!section;
     offscreen.setSize(width, height, false);
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(COLORS.background);
@@ -505,24 +514,27 @@ export class Viewer {
     cam.clear();
     cam.add(sun);
     scene.add(hemi, cam);
-    const clip = section ? this.clipPlane(section, region ?? this.meshesBbox(meshes)) : null;
-    const clips = clip ? [clip] : [];
-    const partColors = [COLORS.face, mix(token("--part-hi"), token("--accent"), 0.25), mix(token("--part-hi"), token("--agent"), 0.25),
-      mix(token("--part-hi"), token("--sel-hi"), 0.25), mix(token("--part-hi"), token("--hov-hi"), 0.25)];
+    // Each shape its own colour: grey, blue, violet, teal, amber (the agent is told this order).
+    const partColors = [COLORS.face, ...["--accent", "--agent", "--pre-lo", "--plane"].map((t) => mix(token("--part-hi"), token(t), 0.35))];
     const made: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material }> = [];
     meshes.forEach((mesh, i) => {
       const faceGeo = new THREE.BufferGeometry();
       faceGeo.setAttribute("position", new THREE.BufferAttribute(mesh.positions, 3));
       faceGeo.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
       faceGeo.computeVertexNormals();
-      const faceMat = new THREE.MeshStandardMaterial({ color: partColors[i % partColors.length], roughness: 0.6, metalness: 0, side: THREE.DoubleSide, clippingPlanes: clips });
-      scene.add(new THREE.Mesh(faceGeo, faceMat));
-      made.push({ geo: faceGeo, mat: faceMat });
+      const color = partColors[i % partColors.length];
+      const faceMat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0, side: THREE.DoubleSide });
+      // A section's cut faces: a flat fill (unlit, as CAD programs draw sections), close to the text colour so it stands out from shaded faces.
+      const cutMat = new THREE.MeshBasicMaterial({ color: color.clone().lerp(new THREE.Color(token("--text")), 0.85), side: THREE.DoubleSide });
+      const cut = new Set(mesh.cut ?? []);
+      mesh.faces.forEach(([start, count], f) => faceGeo.addGroup(start, count, cut.has(f) ? 1 : 0));
+      scene.add(new THREE.Mesh(faceGeo, [faceMat, cutMat]));
+      made.push({ geo: faceGeo, mat: faceMat }, { geo: faceGeo, mat: cutMat });
       const segs: number[] = [];
       for (const e of mesh.edges) for (let k = 0; k + 5 < e.points.length; k += 3) segs.push(...e.points.subarray(k, k + 6));
       if (segs.length) {
         const edgeGeo = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(segs), 3));
-        const edgeMat = new THREE.LineBasicMaterial({ color: COLORS.edge, clippingPlanes: clips });
+        const edgeMat = new THREE.LineBasicMaterial({ color: COLORS.edge });
         scene.add(new THREE.LineSegments(edgeGeo, edgeMat));
         made.push({ geo: edgeGeo, mat: edgeMat });
       }
@@ -556,9 +568,7 @@ export class Viewer {
     const vfov = THREE.MathUtils.degToRad(cam.fov);
     const hfov = 2 * Math.atan(Math.tan(vfov / 2) * cam.aspect);
     const dist = (radius / Math.sin(Math.min(vfov, hfov) / 2)) * 1.05 / zoom;
-    const dirs: Record<Exclude<RenderView, "current">, [number, number, number]> = {
-      iso: [1, -1.2, 0.9], front: [0, -1, 0], back: [0, 1, 0], top: [0, 0, 1], bottom: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0],
-    };
+    const dirs = VIEW_DIRS;
     if (view === "current") {
       const dir = this.camera.position.clone().sub(this.controls.target).normalize();
       cam.up.copy(this.camera.up);
@@ -571,21 +581,6 @@ export class Viewer {
     cam.near = Math.max(0.001, dist / 100);
     cam.far = Math.max(1, dist * 100);
     cam.lookAt(center);
-  }
-
-  private clipPlane(section: RenderSection, box: [number, number, number, number, number, number]): THREE.Plane {
-    const [x0, y0, z0, x1, y1, z1] = box;
-    const offset = section.offset ?? 0;
-    if (section.plane === "XY") {
-      const z = (z0 + z1) / 2 + offset;
-      return new THREE.Plane(new THREE.Vector3(0, 0, -1), z);
-    }
-    if (section.plane === "XZ") {
-      const y = (y0 + y1) / 2 + offset;
-      return new THREE.Plane(new THREE.Vector3(0, -1, 0), y);
-    }
-    const x = (x0 + x1) / 2 + offset;
-    return new THREE.Plane(new THREE.Vector3(-1, 0, 0), x);
   }
 
   render() { this.renderer.render(this.scene, this.camera); }

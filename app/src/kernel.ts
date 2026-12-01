@@ -11,6 +11,8 @@ export type Mesh = {
   face_types: string[];
   edges: { points: Float32Array; type: string }[];
   bbox: number[];
+  /** Faces on a section's cut (offscreen renders only), drawn in their own shade. */
+  cut?: number[];
 };
 
 export type Feature = {
@@ -126,12 +128,17 @@ export type BuildResult = {
 export type Kind = "face" | "edge";
 /** What measure() gives for a selection of two or more (the angle only between flat faces or straight edges). */
 export type Measures = { distance?: number; angle?: number; total_area?: number; total_length?: number };
+/** A section for an offscreen render: the plane through the middle of the region (or the shapes) plus `offset`, keeping one side. */
+export type RenderSection = { plane: "XY" | "XZ" | "YZ"; offset?: number; keep?: "below" | "above" };
+export type Region = [number, number, number, number, number, number];
+/** Part files a snippet's load_part may build: workspace path → its source and its project's .py files. */
+export type SnippetParts = Record<string, { src: string; files: Record<string, string> }>;
 export type RenderPartResult = {
   ok: boolean;
   timeline: { part: string | null; block_line: number | null; features: Feature[] } | null;
   upto: number | null;
   error: { feature: number | null; line: number | null; message: string } | null;
-  mesh: Mesh | null;
+  meshes: Mesh[];
   summary: { type: string; faces: number; edges: number; bbox: number[]; volume?: number } | null;
   times: { build: number; mesh: number };
   gen: number;
@@ -202,18 +209,18 @@ export class Kernel {
   }
 
   /** Run code against a copy of the open part's namespace (for the agent). */
-  snippet(code: string): Promise<{ output: string; value: unknown; error: string | null; gen: number }> {
-    return this.call("snippet", [code]);
+  snippet(code: string, parts: SnippetParts = {}): Promise<{ output: string; value: unknown; error: string | null; gen: number }> {
+    return this.call("snippet", [code, parts]);
   }
 
   /** Build and tessellate a part for offscreen rendering, without changing the open part. */
-  renderPart(src: string, filename: string, upto?: number, files: Record<string, string> = {}): Promise<RenderPartResult> {
-    return this.call("render_part", [src, filename, upto, files]);
+  renderPart(src: string, filename: string, files: Record<string, string>, section?: RenderSection, region?: Region): Promise<RenderPartResult> {
+    return this.call("render_part", [src, filename, undefined, files, section, region]);
   }
 
-  /** Tessellate shapes returned by a snippet's last expression (Shape or list of Shapes). */
-  renderSnippet(code: string): Promise<RenderSnippetResult> {
-    return this.call("render_snippet", [code]);
+  /** Tessellate shapes returned by a snippet's last expression (Shape or list of Shapes), sectioned when asked. */
+  renderSnippet(code: string, parts: SnippetParts = {}, section?: RenderSection, region?: Region): Promise<RenderSnippetResult> {
+    return this.call("render_snippet", [code, parts, section, region]);
   }
 
   /** Signature and docs of a build123d name, from the page's own build123d. */
