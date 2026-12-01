@@ -13,6 +13,21 @@ describe("agent helpers", () => {
     }
   });
 
+  test("every snippet example in the agent guide runs, with the examples' bracket open", () => {
+    const blocks = [...read("app/public/agent/guide.md").matchAll(/```python snippet\r?\n([\s\S]*?)```/g)].map((m) => m[1]);
+    check(blocks.length >= 3, `the guide has snippet examples (${blocks.length})`);
+    const files = { "params.py": read("examples/caad-examples/params.py") };
+    for (const f of ["bracket.py", "plate.py", "pump_body.py"]) files[`parts/${f}`] = example(f);
+    const parts = Object.fromEntries(Object.entries(files).filter(([p]) => p.startsWith("parts/"))
+      .map(([p, src]) => [`caad-examples/${p}`, { src, files }]));
+    call("set_project", files);
+    call("run", example("bracket.py"), "caad-examples/parts/bracket.py");
+    for (const [i, code] of blocks.entries()) {
+      const r = call("snippet", code, parts);
+      check(!r.error, `guide snippet ${i + 1} runs`, r.error);
+    }
+  });
+
   test("run_snippet: output, the last value, errors with their line", () => {
     call("run", example("bracket.py"), "bracket.py");
     const s1 = call("snippet", "print('hi')\nlen(bracket.edges().filter_by(Axis.Z))");

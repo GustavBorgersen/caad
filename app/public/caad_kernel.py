@@ -2064,21 +2064,97 @@ def run(src, filename="part.py", upto=None):
             "times": {"build": round(t1 - t0, 3), "mesh": round(t2 - t1, 3)}}
 
 
-def render_part(src, filename="part.py", upto=None, files=None):
-    """Build and tessellate a part for an offscreen render, without changing the open part."""
+class _ProjectSwap:
+    """`with _ProjectSwap(files):` runs with another project's files in the kernel (or none: `{}`), then puts the
+    open part's project back. Nothing is swapped when `files` is None or already the project's files."""
+
+    def __init__(self, files):
+        self.files = None if files is None else dict(files)
+        self.saved = None
+
+    def __enter__(self):
+        if self.files is not None:
+            current = _project_files()
+            if current != self.files:
+                self.saved = current
+                set_project(self.files)
+        return self
+
+    def __exit__(self, *exc):
+        if self.saved is not None:
+            set_project(self.saved)
+        return False
+
+
+def render_part(src, filename="part.py", upto=None, files=None, section=None, region=None):
+    """Build a part for an offscreen render (the agent's `render` with `path`), without changing the open part:
+    the run's result with `meshes` (one, sectioned when asked) instead of `mesh`."""
     had_current = "_current" in globals()
     current = globals().get("_current")
-    project = _project_files()
+    caad = sys.modules.get("caad")
+    solves = list(caad.solves) if caad is not None else None
     try:
-        if files is not None:
-            set_project(files)
-        return run(src, filename, upto)
+        with _ProjectSwap(files):
+            r = run(src, filename, upto)
+            shape = globals()["_current"]["shape"] if r["mesh"] is not None else None
+        r["mesh"] = None
+        r["meshes"] = _render_meshes([shape], section, region) if shape is not None else []
+        return r
     finally:
-        set_project(project)
         if had_current:
             globals()["_current"] = current
         elif "_current" in globals():
             del globals()["_current"]
+        if solves is not None:
+            caad.solves[:] = solves
+
+
+def _build_part(src, filename):
+    """The part a file builds (its BuildPart block's part, else its last Part), for load_part. Raises on errors."""
+    info = analyze(src, filename)
+    ns = {"__name__": "__caad__", "__file__": filename}
+    import linecache
+    linecache.cache[filename] = (len(src), None, src.splitlines(True), filename)
+    _forget_project_modules()
+    exec(compile(src, filename, "exec"), ns)
+    builder = ns.get(info["part"]) if info["part"] else None
+    shape = builder.part if isinstance(builder, BuildPart) else _last_part(ns)
+    if shape is None:
+        raise ValueError(f"{filename} builds no part")
+    return shape
+
+
+def _part_loader(parts):
+    """load_part(path) for snippets: builds a part file of the workspace, with its own project's shared code.
+    `parts` maps workspace paths to {"src", "files"}; the page reads the files the snippet names."""
+    parts = dict(parts or {})
+    built = {}
+
+    def load_part(path):
+        """The part a file builds, by its workspace path (as list_parts shows it), e.g. load_part("box/parts/lid.py")."""
+        if path in built:
+            return built[path]
+        entry = parts.get(path)
+        if entry is None:
+            known = ", ".join(sorted(parts)) or "none"
+            raise ValueError(f"load_part({path!r}): no such part file in the workspace (paths as list_parts shows them; "
+                             f"write the path as a plain string in the call). Files read for this snippet: {known}")
+        entry = dict(entry)
+        caad = sys.modules.get("caad")
+        solves = list(caad.solves) if caad is not None else None
+        try:
+            with _ProjectSwap(entry.get("files") or {}):
+                shape = _build_part(entry["src"], path)
+        except Exception as e:  # noqa: BLE001
+            line = _error_line(e, path)
+            raise ValueError(f"load_part({path!r}) failed: {type(e).__name__}: {e}" + (f" (line {line})" if line else "")) from None
+        finally:
+            if solves is not None:
+                caad.solves[:] = solves
+        built[path] = shape
+        return shape
+
+    return load_part
 
 
 def _param_nodes(src):
@@ -2531,13 +2607,20 @@ def _describe(value, depth=0):
     return text if len(text) <= 4000 else text[:4000] + "…"
 
 
-def snippet(code):
-    """Run code against the open part's namespace (a copy) without touching files or the view."""
-    import contextlib
-    import io
+def _snippet_env(parts=None):
     env = _env()
     cur = globals().get("_current") or {}
     env["part"] = cur.get("shape")
+    env["load_part"] = _part_loader(parts)
+    return env
+
+
+def snippet(code, parts=None):
+    """Run code against the open part's namespace (a copy) without touching files or the view. `parts`: the part
+    files `load_part` may build (see _part_loader)."""
+    import contextlib
+    import io
+    env = _snippet_env(parts)
     out = io.StringIO()
     value, error = None, None
     try:
@@ -2553,14 +2636,12 @@ def snippet(code):
     return {"output": out.getvalue()[-8000:], "value": None if value is None else _describe(value), "error": error}
 
 
-def render_snippet(code):
-    """Run code and tessellate its result (a Shape or a list of Shapes) for offscreen rendering."""
+def render_snippet(code, parts=None, section=None, region=None):
+    """Run code and tessellate its result (a Shape or a list of Shapes) for offscreen rendering, sectioned when asked."""
     import contextlib
     import io
     from build123d import Shape
-    env = _env()
-    cur = globals().get("_current") or {}
-    env["part"] = cur.get("shape")
+    env = _snippet_env(parts)
     out = io.StringIO()
     try:
         tree = ast.parse(code, "<snippet>")
@@ -2577,8 +2658,46 @@ def render_snippet(code):
         shapes = value
     else:
         raise ValueError("The snippet's last expression must be a Shape or a non-empty list of Shapes.")
-    return {"output": out.getvalue()[-8000:], "meshes": [tessellate(s) for s in shapes if s is not None and not s.is_null],
-            "summaries": [_summary(s) for s in shapes if s is not None and not s.is_null]}
+    shapes = [s for s in shapes if s is not None and not s.is_null]
+    return {"output": out.getvalue()[-8000:], "meshes": _render_meshes(shapes, section, region),
+            "summaries": [_summary(s) for s in shapes]}
+
+
+def _render_meshes(shapes, section=None, region=None):
+    """Meshes for an offscreen render. With `section` ({"plane": "XY" | "XZ" | "YZ", "offset": mm, "keep": "below" |
+    "above"}) each shape is cut by that plane through the middle of `region` (or of all the shapes) plus the offset,
+    keeping the side below (towards -Z, -Y or -X) or above it; each mesh lists the faces on the cut in `cut`."""
+    from build123d import Compound, Keep, Vector
+    if not section:
+        return [{**tessellate(s), "cut": []} for s in shapes]
+    axis = {"XY": 2, "XZ": 1, "YZ": 0}[section["plane"]]
+    if region:
+        lo, hi = region[axis], region[axis + 3]
+    else:
+        boxes = [s.bounding_box() for s in shapes]
+        lo = min((b.min.X, b.min.Y, b.min.Z)[axis] for b in boxes)
+        hi = max((b.max.X, b.max.Y, b.max.Z)[axis] for b in boxes)
+    at = (lo + hi) / 2 + float(section.get("offset") or 0)
+    normal = [0, 0, 0]
+    normal[axis] = 1
+    origin = [0, 0, 0]
+    origin[axis] = at
+    plane = Plane(origin=origin, z_dir=normal)
+    keep = Keep.TOP if section.get("keep") == "above" else Keep.BOTTOM
+    out = []
+    for s in shapes:
+        kept = s.split(plane, keep=keep)
+        if kept is None:
+            continue
+        if isinstance(kept, (list, tuple)):
+            kept = Compound(list(kept))
+        if kept.is_null or not kept.faces():
+            continue
+        cut = [i for i, f in enumerate(kept.faces())
+               if f.geom_type == GeomType.PLANE and abs(abs(f.normal_at().dot(Vector(*normal))) - 1) < 1e-6
+               and abs((f.center().X, f.center().Y, f.center().Z)[axis] - at) < 1e-4]
+        out.append({**tessellate(kept), "cut": cut})
+    return out
 
 
 _API_CLASSES = ["Shape", "ShapeList", "Part", "Sketch", "Curve", "Solid", "Face", "Edge", "Wire", "Vertex",

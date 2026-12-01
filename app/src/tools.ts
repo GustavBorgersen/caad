@@ -1,8 +1,8 @@
 // The agent's tools, answered by the page. Definitions (names, schemas) are in ../../bridge/tools.json.
 import { text, type ToolHandler, type ToolResult } from "./agent";
-import type { BuildResult, Feature, Kernel, SelectInfo } from "./kernel";
+import type { BuildResult, Feature, Kernel, Region, RenderSection, SelectInfo, SnippetParts } from "./kernel";
 import { projectOf, type Workspace, type WorkspaceIndex } from "./project";
-import type { Pick, RenderOptions, Viewer } from "./viewer";
+import type { Pick, RenderView, Viewer } from "./viewer";
 import { VERSION, versionedUrl } from "./version";
 
 export interface App {
@@ -85,6 +85,19 @@ export function makeTools(app: App): Record<string, ToolHandler> {
     }
     return files;
   };
+  /** The part files a snippet loads with load_part("<workspace path>"): read here, built by the kernel. */
+  const snippetParts = async (code: string): Promise<SnippetParts> => {
+    const parts: SnippetParts = {};
+    const ws = app.workspace();
+    if (!ws) return parts;
+    const index = app.index();
+    const known = new Set([...index.projects.flatMap((p) => p.files), ...index.loose].map((f) => f.path));
+    for (const [, path] of code.matchAll(/load_part\(\s*(?:r|f)?["']([^"'\n]+)["']/g)) {
+      if (parts[path] || !known.has(path)) continue; // unknown: the kernel says so, listing the files it has
+      try { parts[path] = { src: await ws.read(path), files: (await projectFiles(path)) ?? {} }; } catch { /* the kernel says it's missing */ }
+    }
+    return parts;
+  };
 
   return {
     async get_status() {
@@ -118,7 +131,7 @@ export function makeTools(app: App): Record<string, ToolHandler> {
 
     async run_snippet({ code }: { code: string }) {
       await needKernel();
-      const r = await app.kernel.snippet(code);
+      const r = await app.kernel.snippet(code, await snippetParts(code));
       const parts = [];
       if (r.output) parts.push(`Output:\n${r.output}`);
       if (r.value != null) parts.push(`Value:\n${typeof r.value === "string" ? r.value : JSON.stringify(r.value, null, 1)}`);
@@ -234,33 +247,36 @@ export function makeTools(app: App): Record<string, ToolHandler> {
       return text(what ? `Highlighted ${what} in blue for the user.` : "The selector matched nothing in the shown part.", !what);
     },
 
-    async render(args: { view?: RenderOptions["view"]; width?: number; height?: number; path?: string; snippet?: string; section?: RenderOptions["section"]; region?: RenderOptions["region"]; zoom?: number }): Promise<ToolResult> {
-      needPart();
-      const { view = "current", width = 800, height = 600, path, snippet, section, region, zoom } = args;
+    async render(args: { view?: RenderView; width?: number; height?: number; path?: string; snippet?: string; section?: RenderSection; region?: Region; zoom?: number }): Promise<ToolResult> {
+      const { view = "current", width = 800, height = 600, path, snippet, region, zoom = 1 } = args;
       const w = Math.min(Math.max(width, 64), 2000), h = Math.min(Math.max(height, 64), 2000);
       if (path && snippet) throw new Error("Use either path or snippet, not both.");
-      const opts: RenderOptions = { view, width: w, height: h, section, region, zoom };
+      // A section keeps the half whose cut faces the camera.
+      const section = args.section && { ...args.section, keep: app.viewer.sectionKeep(args.section.plane, view) };
+      const opts = { view, width: w, height: h, region, zoom };
+      const what = [section && `section ${section.plane}${section.offset ? ` ${section.offset > 0 ? "+" : ""}${section.offset} mm` : ""}, cut faces as a flat fill`, region && "region", zoom !== 1 && `zoom ${zoom}`].filter(Boolean).join(", ");
+      const shot = (data: string, label: string, note = "") => ({ content: [
+        { type: "image" as const, data, mimeType: "image/png" },
+        { type: "text" as const, text: `${label}, view: ${view}${what ? ` (${what})` : ""}${note}` },
+      ] });
       if (path) {
         await needKernel();
         const ws = needProject();
         const src = await ws.read(path);
-        const r = await app.kernel.renderPart(src, path, undefined, (await projectFiles(path)) ?? {});
-        if (!r.ok || !r.mesh) throw new Error(`${path}: ${r.error?.message ?? "it did not build"}`);
-        return { content: [
-          { type: "image", data: app.viewer.renderMeshes([r.mesh], opts), mimeType: "image/png" },
-          { type: "text", text: `${path}, view: ${view} (offscreen, without changing the open part)` },
-        ] };
+        const r = await app.kernel.renderPart(src, path, (await projectFiles(path)) ?? {}, section, region);
+        if (!r.ok || !r.meshes.length) throw new Error(`${path}: ${r.error?.message ?? (section ? "nothing on the kept side of the section" : "it did not build")}`);
+        return shot(app.viewer.renderMeshes(r.meshes, opts), path, " — offscreen; the user's view is unchanged");
       }
-      if (snippet) {
+      if (snippet || section || region || zoom !== 1) {
         await needKernel();
-        const r = await app.kernel.renderSnippet(snippet);
-        if (!r.meshes.length) throw new Error("The snippet returned no non-empty shapes to render.");
-        const note = r.output ? `\nSnippet output:\n${r.output}` : "";
-        return { content: [
-          { type: "image", data: app.viewer.renderMeshes(r.meshes, opts), mimeType: "image/png" },
-          { type: "text", text: `${app.path()}, view: ${view} (offscreen snippet render of ${r.meshes.length} shape${r.meshes.length === 1 ? "" : "s"})${note}` },
-        ] };
+        if (!snippet) needPart();
+        const code = snippet ?? "part";
+        const r = await app.kernel.renderSnippet(code, await snippetParts(code), section, region);
+        if (!r.meshes.length) throw new Error(section ? "Nothing is left on the kept side of the section: change its offset." : "The snippet returned no non-empty shapes to render.");
+        const label = snippet ? `snippet: ${r.meshes.length} shape${r.meshes.length === 1 ? "" : "s"}${r.meshes.length > 1 ? ", each in its own colour, in order: grey, blue, violet, teal, amber" : ""}` : app.path()!;
+        return shot(app.viewer.renderMeshes(r.meshes, opts), label, (r.output ? `\nSnippet output:\n${r.output}` : ""));
       }
+      needPart();
       return { content: [
         { type: "image", data: app.viewer.renderImage(view, w, h), mimeType: "image/png" },
         { type: "text", text: `${app.path()}, view: ${view}${app.result()?.upto != null && app.result()!.upto! < (app.result()!.timeline?.features.length ?? 0) - 1 ? ` (rolled back to feature ${app.result()!.upto})` : ""}` },
