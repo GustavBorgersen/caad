@@ -32,7 +32,7 @@ supports = false
 ```
 
 - **Profiles** (printer, material, quality) are their own files in the project, shared by its print jobs (the roadmap's *Profiles in the project*).
-- **The face on the bed is a selector**, like every reference to geometry in CAAD, so the part lands the right way up after edits.
+- **The face on the bed is a selector**, like every reference to geometry in CAAD, so the part lands the right way up after edits. It is the only place print orientation lives: parts are drawn as they are used, a lid closed on its box ([08](08-parts-and-mates.md)), never upside down for printing.
 - **Output**: `print/hub-petg.gcode`, generated like the STEP exports and marked *out of date* when a part or profile changes after slicing.
 
 ## Slice mode

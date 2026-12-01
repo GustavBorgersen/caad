@@ -1,7 +1,7 @@
 # CAAD — Parts and mates
 
 **Date:** 2026-11-28
-**Status:** Agreed in a discussion (the workflow first, then checked in the kernel); naming, the `designs/` folder, export and import added the same day; not built
+**Status:** Agreed in a discussion (the workflow first, then checked in the kernel); naming, the `designs/` folder, export and import added the same day; the build order split into pull-request-sized steps 2026-12-01 (see *Build order*); not built
 **Part of:** [04 — Roadmap](04-roadmap.md), phase 2 ("Parts and mates"), which replaces the separate *part studio* and *assembly* phases; builds on [05 — Feature model](05-feature-model.md) and [09 — Design goals](09-design-and-workflow.md)
 
 ## Problem
@@ -182,6 +182,7 @@ with BuildPart() as shaft1:                    # Import: shaft from gearbox
 - **`edit_feature`** works on mates like any feature: `angle=60` is a parameter. This is also how the agent "drags".
 - **`export_part`** takes an optional part name: without one it exports the whole design, as the context menu does.
 - **The guide** teaches one block per part, `with <part>:` for adding to a part later, and the mate helpers with the selectors they take.
+- **Parts in other files** are already covered: snippets build them with `load_part(path)` and `render` shows several shapes together, with sections (built 2026-12-01). Each build step adds the agent's side of what it builds (*Build order*).
 
 ## What we verified (2026-11-28)
 
@@ -217,22 +218,42 @@ In the page's kernel (build123d 0.13 in Node, as the tests boot it):
 | **Export** | Right-click a part: that part, as drawn. Right-click a design: everything, STEP as one assembly, STL one per part |
 | **Import** | One *Insert part* command for parts of other designs (linked) and STEP files (copied into `imports/`); an imported part is a part like any other, used as is or built on |
 | **Our own placement maths** | caad computes placements itself rather than calling `connect_to`: it must record instead of moving, and the view needs the same formula for dragging |
+| **How it ships** | Small steps, each a complete pull request into `main`, with the agent's side in each step (*Build order*) |
+| **Print orientation** | Not in the design: parts are drawn as used, and the print file says which face goes down (doc 11) |
 
 ## Open
 
 | Question | Options |
 | :-- | :-- |
-| **Mate syntax** | Its own brainstorm before 08c: how a mate reads in the code, how it names the geometry on each part, and how its values look. The `revolute(box, <edge>, lid, <edge>, …)` lines in this doc are placeholders |
+| **Mate syntax** | Its own brainstorm (step 7) before the mates: how a mate reads in the code, how it names the geometry on each part, and how its values look. The `revolute(box, <edge>, lid, <edge>, …)` lines in this doc are placeholders |
 | **Interference, exploded views, motion** | Phase 3 items; the mate tree and placements are what they need |
 
 ## Build order
 
-| Slice | Contents |
-| :-- | :-- |
-| **08a — Several parts** | `analyze`/`run` with several part blocks and `with <part>:`. Per-part meshes and colours, the parts list with visibility, part stripes in the timeline. *Part* field in Extrude/Revolve (*New part* with its name, add to a part). Rename. Selection knows its part. Export of a part and of a design. The `designs/` folder (guide, CLAUDE.md, doc 07, `project.ts`, `files.ts`, tests; the Files tab's *Assemblies* group and `assemblies/` go); parts under their design in the Files tree. **The examples rewritten from scratch** in `designs/`: a design with several parts drawn on each other, besides single-part designs |
-| **08b — Import** | *Insert part*: parts of other designs and STEP files (`imports/`, copied in; STEP files in the kernel's file system); assembly STEP as one part or one per body. The examples get an `imports/` STEP file and a design that inserts it and a part of another design |
-| **08c — Mates** | caad's `fastened`, `revolute`, `slider`, `cylindrical`, `ball`, `place`, `assembly()`, recorded per design. Placing after the run, loops and ranges as errors. The Fastened mate written when drawing on a part. The mate dialog (<kbd>M</kbd>) with preview and *Flip*. Placed parts, sketches and planes in the view; sketching on a moved part. Assembly STEP. The examples' multi-part design gets its mates (a hinge, a slider) |
-| **08d — Dragging** | The mate tree to the view, dragging within the free directions, writing on release; fix and release |
-| **08e — Agent** | `get_timeline` with parts and mates, `export_part` per part, the guide |
+**Phase 2 ships as small steps, each its own pull request into `main`** (decided 2026-12-01). Each step is complete when it merges: it works, has tests, and the guide, the tool descriptions and the docs cover it, so a deploy between steps never shows something half done. The slices 08a–08e above were too big for that: 08a alone touched the kernel, the view, the panels, the dialogs, the project layout, export and the examples. Each step has its own branch off `main` (`phase-2/<n>-<name>`).
 
-Each slice comes with kernel tests (`app/tests/kernel/`) and a UI suite (`app/tests/full/`), like every feature.
+**The agent's part (08e) is in every step**, not a slice at the end: CAAD's rule is that a new ability reaches the agent through MCP when it's built (its line in the guide, its tool description). `load_part` and `render` (built 2026-12-01) already cover parts in other files; within a design the steps below add what the agent needs.
+
+| Step | Pull request | Contents | Done when |
+| :-- | :-- | :-- | :-- |
+| **0** | **The plan** (this section) | The steps, the worked example, orientation | Agreed and in the repo |
+| **1** | **Several parts in the kernel and the view** | `analyze` and `run` with several top-level `BuildPart` blocks and `with <part>:` (features in file order, interleaved); every feature knows its part; one mesh per part, each in its own colour (tokens, doc 10); selection and its selectors know their part; rollback, errors, dialogs, delete, rename and sketches work in any block; parameters stay the top-level lines before the first block. Agent: parts in `get_timeline`, the guide's *Part files* section | A hand-written box-and-lid design shows both parts and is edited like any part; files with one part behave exactly as before |
+| **2** | **Parts in the Timeline tab** | The parts list above the features (name, colour, show/hide), a stripe in its part's colour on each feature row, renaming a part (<kbd>F2</kbd>: the block and every reference in the design), the part in the selection chip. Agent: rename in the guide | Parts can be seen, hidden and renamed in the GUI |
+| **3** | **Making parts in the GUI** | The *Part* field in Extrude and Revolve: *New part* with a name (prefilled `partN`, typed names made into Python names) writes a new block, or one of the design's parts writes `with <part>:` when it isn't the current block; new features land in the right block at the rollback bar. Agent: the guide | The box and lid can be modelled in one file from the GUI alone |
+| **4** | **The designs folder and new examples** | `parts/` → `designs/` (`project.ts`, `files.ts`, doc 07, CLAUDE.md, the guide, the tests); the Files tree shows each design's parts under it; the *Assemblies* group and `assemblies/` go. The bundled examples rewritten from scratch: single-part designs and the box with its lid as one design. Breaking, as decided: nothing is migrated | Projects use `designs/`; the examples show several parts |
+| **5** | **Export per part and per design** | Right-click a part (the parts list, the Files tree, the view): that part as drawn. Right-click a design or the top bar's *Export*: STEP as one assembly with labelled parts, STL one file per part (a zip when downloading). `export_part` takes a part name | The export rules above work |
+| **6** | **Import** (08b) | *Insert part*: parts of other designs (linked) and STEP files copied into `imports/`; assembly STEP as one part or one per body. May split in two: other designs first, then STEP | Parts from elsewhere can be inserted and built on |
+| **7** | **Mate syntax** (design) | The brainstorm *Open* asks for, written into this doc: how a mate reads, how it names the geometry on each part, its values | The syntax is agreed |
+| **8+** | **Mates** (08c), then **dragging** (08d) | Each likely two or three steps: caad's helpers with placing after the run (kernel, view) → the mate dialog (<kbd>M</kbd>) and the Fastened mate written when drawing on a part → dragging within the free directions, fix and release | Parts move as the walk-through describes |
+
+*Drawing for the agent* (the roadmap's pen mode) is independent of these and can go in between.
+
+Each step comes with kernel tests (`app/tests/kernel/`) and UI tests (`app/tests/full/`), like every feature.
+
+### The worked example: a box with a snap-fit lid
+
+On 2026-11-30 a printable box with a snap-fit lid was modelled through the agent, as two part files sharing their sizes in `params.py`: the lid has ridges on its lip that click into grooves in the box's walls. Without several parts per file, the lid had to be modelled upside down, as it prints, and its fit to the box was checked by placing it by hand in snippets. The steps above turn it into what this doc describes: **one design, the lid drawn on the box's rim in its closed position** (steps 1–3), in the new examples (step 4), exported as a labelled assembly and one STL per part (step 5), and later held by a mate (steps 8+). It is the test case for each step.
+
+### Orientation: modelled as used, printed as the print file says
+
+Parts are drawn where and how they're used: the lid on the box, closed. How a part lies on the print bed is not part of the design but of the print job: the print file's `down` face (doc 11, a selector, so it survives edits). Until slicing exists, a part's STL is exported as drawn and turned over in the slicer. This replaces modelling a part upside down for printing, which only made sense while each part had to be its own file.
