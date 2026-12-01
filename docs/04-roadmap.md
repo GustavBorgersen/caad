@@ -11,7 +11,7 @@ Phase 1.5 is done too (2026-11-28): one designed tool, with a command registry b
 
 Polish since (2026-11-30, PRs #19–#30 and the fixes after them): the sketch editor's thicker lines with hover and selection halos; a sketch's regions selected in the view first, then *Extrude* or *Revolve*; *View normal to* (<kbd>N</kbd>) in a sketch; *Reverse X* / *Reverse Y* on planes; the dimension tool showing its value as soon as it's picked; undo inside the sketch editor and a code undo that stays in its own file; the selection chip with measurements first; the top bar's menu of parts; an Onshape-like orbit about the point under the pointer; the build's version in settings, with the kernel's files checked against it; a hint for Brave's folder flag. The context menu opens when the right button comes up (Chrome on Linux sends its event on the press, so a right drag opened it), and selected edges draw correctly on GPUs that mishandle per-vertex colours in wide lines.
 
-Next is phase 2, parts and mates ([08](08-parts-and-mates.md)).
+Next is phase 2, parts and mates ([08](08-parts-and-mates.md)), in small steps.
 
 ## Goal from here
 
@@ -62,14 +62,20 @@ A serious iteration on how CAAD looks and works, before more features pile on. D
 
 One kind of file with any number of parts and the mates between them: no separate part studios and assemblies, no switching views. Moving never changes a part's shape; a part drawn on another is attached to it; dragging writes the new position into the code ([08](08-parts-and-mates.md)).
 
-| Item | What |
+It ships as small steps, each a complete pull request into `main` with the agent's side included (doc 08, *Build order*); the box with its snap-fit lid is the worked example.
+
+| Step | What |
 | :-- | :-- |
-| **Several parts in one file** (08a) | A *design*: one `with BuildPart() as <name>:` block per part, `with <part>:` to add to it later; the block's name is the part's name (asked for, renamed with <kbd>F2</kbd>); own colours and visibility; *New part* or add to a part in Extrude and Revolve; the `designs/` folder (was `parts/`); right-click a part to export it, a design to export everything |
-| **Import** (08b) | *Insert part*: parts of other designs (linked) and STEP files from outside CAAD (copied into `imports/`), used as is or built on |
-| **Mates** (08c) | Fastened, Revolute, Slider, Cylindrical, Ball as one-line `caad` helpers; placed after the run along the mate tree; a Fastened mate written when a part is drawn on another; the mate dialog (<kbd>M</kbd>); assembly STEP |
-| **Dragging** (08d) | Drag parts within their free directions, live in the view; the value written on release; fix and release parts |
-| **Agent** (08e) | Parts and mates in `get_timeline`, mates edited with `edit_feature`, `export_part` per part, the guide |
-| **Drawing for the agent** | A pen mode draws on the view (circle an area, sketch an arrow); a `get_annotation` tool gives the agent the picture *and* the faces/edges under the strokes with their selectors |
+| **0 — The plan** | The steps below, written into doc 08 |
+| **1 — Several parts in the kernel and the view** | A *design*: one `with BuildPart() as <name>:` block per part, `with <part>:` to add to it later; every feature knows its part; one mesh and colour per part; selection, rollback, dialogs, rename and sketches in any block; parts in `get_timeline` |
+| **2 — Parts in the Timeline tab** | The parts list (name, colour, show/hide), part stripes on feature rows, renaming a part (<kbd>F2</kbd>) |
+| **3 — Making parts in the GUI** | *New part* (named) or add to a part in Extrude and Revolve |
+| **4 — Designs folder and new examples** | `parts/` → `designs/`, parts under their design in the Files tree, the examples rewritten (the box and lid as one design) |
+| **5 — Export per part and design** | Right-click a part to export it, a design to export everything (STEP as one assembly, STL per part) |
+| **6 — Import** (08b) | *Insert part*: parts of other designs (linked) and STEP files from outside CAAD (copied into `imports/`), used as is or built on |
+| **7 — Mate syntax** | The design brainstorm before mates |
+| **8+ — Mates** (08c) **and dragging** (08d) | Fastened, Revolute, Slider, Cylindrical, Ball as one-line `caad` helpers; placed after the run along the mate tree; a Fastened mate written when a part is drawn on another; the mate dialog (<kbd>M</kbd>); assembly STEP; dragging parts within their free directions, the value written on release |
+| **Drawing for the agent** | Independent, can go in between: a pen mode draws on the view (circle an area, sketch an arrow); a `get_annotation` tool gives the agent the picture *and* the faces/edges under the strokes with their selectors |
 
 ### Phase 3 — Motion
 
@@ -100,7 +106,7 @@ A print job is its own file in the project's `print/` folder, opened in a slice 
 | 05 | [Feature model and code round-trip](05-feature-model.md) | Built |
 | 06 | [Sketches and constraints](06-sketches.md) | 06a–06d built |
 | 07 | [Project structure](07-project-structure.md) | Built |
-| 08 | [Parts and mates](08-parts-and-mates.md) | Agreed; not built |
+| 08 | [Parts and mates](08-parts-and-mates.md) | Agreed; build order in steps (2026-12-01); not built |
 | 09 | [Design goals, layout and workflow](09-design-and-workflow.md) | Agreed |
 | 10 | [Visual system](10-visual-system.md) | Agreed (direction A); built in 1.5e and 1.5f |
 | 11 | [Slicing](11-slicing.md) | Stub; details before phase 4 |
