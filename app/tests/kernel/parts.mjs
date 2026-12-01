@@ -155,3 +155,24 @@ describe("several parts: export and renders", () => {
     check(r.meshes.length === 2, "one mesh per part, each in its own colour", r.meshes.length);
   });
 });
+
+describe("several parts: renaming a part", () => {
+  test("the block, `with <part>:` and every use in the design; nothing else", () => {
+    const out = call("rename_part", design, "box", "base");
+    check(out.includes("with BuildPart() as base:") && out.includes("openings=base.faces()") && out.includes("BuildSketch(base.faces()")
+      && out.includes("\nwith base:\n") && !/\bbox\b/.test(out.replace(/Box\(/g, "")), "every box is base now", out);
+    const r = run(out);
+    check(r.ok && r.timeline.parts.map((p) => p.name).join() === "base,lid" && parts(r).join() === "base,lid", "and it builds, with the new name", r.error);
+    check(call("rename_part", design, "lid", "lid") === design, "the same name changes nothing");
+  });
+
+  test("names that aren't free are refused", () => {
+    const err = (old, name) => { try { call("rename_part", design, old, name); return ""; } catch (e) { return e.message; } };
+    check(/already used/.test(err("box", "lid")) && /already used/.test(err("box", "width")), "another part's or a parameter's name");
+    check(/isn't a Python name/.test(err("box", "my box")) && /build123d/.test(err("box", "Cone")), "not a name, a build123d name");
+    check(/no part nope/.test(err("nope", "x")), "a part that isn't there");
+    let again = "";
+    try { call("rename_part", design + "\nbox = None\n", "box", "base"); } catch (e) { again = e.message; }
+    check(/assigned again on line/.test(again), "a part name assigned again", again);
+  });
+});

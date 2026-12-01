@@ -1,7 +1,7 @@
 // Icons (docs/10-visual-system.md): Lucide for everything general, and the CAD icons Lucide doesn't have, drawn to
 // its rules (24 px grid, 2 px stroke, round caps and joins). All bundled: nothing is fetched.
 import {
-  ArrowLeftRight, Box, Check, ChevronDown, ChevronRight, Circle, Code, Copy, Crosshair, Download, Ellipsis, FileCode, FileCog,
+  ArrowLeftRight, Box, Check, ChevronDown, ChevronRight, Circle, Code, Copy, Crosshair, Download, Ellipsis, Eye, EyeOff, FileCode, FileCog,
   FileDown, Folder, FolderOpen, History, Keyboard, Lock, Maximize, Monitor, Moon, MousePointer2, Pencil, Plus, Redo2, Scissors,
   Settings, Sparkles, Square, Sun, Trash2, TriangleAlert, Undo2, X, type IconNode,
 } from "lucide";
@@ -15,7 +15,7 @@ const ICONS = {
   down: ChevronDown, part: Box, fileCode: FileCode, fileCog: FileCog, fileDown: FileDown, more: Ellipsis, lock: Lock,
   alert: TriangleAlert, swap: ArrowLeftRight, agent: Sparkles, plus: Plus, trash: Trash2, rename: Pencil, copy: Copy,
   target: Crosshair, check: Check, x: X, history: History, sun: Sun, moon: Moon, monitor: Monitor, download: Download,
-  keyboard: Keyboard, fit: Maximize, select: MousePointer2, trim: Scissors, circle: Circle, rect: Square,
+  keyboard: Keyboard, fit: Maximize, eye: Eye, eyeOff: EyeOff, select: MousePointer2, trim: Scissors, circle: Circle, rect: Square,
   // CAD (CAAD's own, Lucide style)
   sketch: own('<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>'),
   extrude: own('<path d="M4 17l8 4 8-4-8-4z"/><path d="M12 13V3"/><path d="M8.5 6.5L12 3l3.5 3.5"/>'),

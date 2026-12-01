@@ -21,7 +21,8 @@ function headline(it: SelectedItem): string[] {
 /** Where it is, secondary: centre, normal, axis, direction, ends. */
 const PLACES: [string, string][] = [["center", "center"], ["normal", "normal"], ["axis", "axis"], ["direction", "direction"], ["start", "from"], ["end", "to"]];
 
-export function renderSelection(el: HTMLElement, infos: SelectInfo[], regions: SelectedRegion[] = [], measures?: Measures) {
+/** `parts`: the design has several parts, so say which part the selection is on (docs/08). */
+export function renderSelection(el: HTMLElement, infos: SelectInfo[], regions: SelectedRegion[] = [], measures?: Measures, parts = false) {
   const items = infos.flatMap((i) => i.items);
   el.hidden = !items.length && !regions.length;
   if (el.hidden) return;
@@ -33,8 +34,10 @@ export function renderSelection(el: HTMLElement, infos: SelectInfo[], regions: S
 
   // What is selected
   const title = div("title");
-  const parts = !items.length ? "" : items.length === 1 ? `${cap(items[0].kind)} · ${items[0].type.toLowerCase()}` : summary(items);
-  title.textContent = [regionTitle, parts].filter(Boolean).join(" + ");
+  const what = !items.length ? "" : items.length === 1 ? `${cap(items[0].kind)} · ${items[0].type.toLowerCase()}` : summary(items);
+  const owners = [...new Set(items.map((i) => i.part).filter(Boolean))] as string[];
+  const on = parts && owners.length ? (owners.length === 1 ? `${owners[0]} · ` : `${owners.join(" + ")} · `) : "";
+  title.textContent = [regionTitle, what && on + what].filter(Boolean).join(" + ");
 
   // Its measurements, first and largest
   const big: string[] = [];

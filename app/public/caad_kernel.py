@@ -1091,26 +1091,13 @@ def delete_feature(src, index):
     return src[:a] + src[b:]
 
 
-def rename_feature(src, index, name, old=None):
-    """Source with feature `index`'s name (`as sk1`, `pl1 = ...`) changed to `name`, and every later use of it
-    (`sk1.sketch`, `points(sk1)`, `Plane(pl1)`, ...): only those names change, nothing else (docs/09).
-    Refused when the name isn't free: a Python keyword, used in the file, or a build123d, caad or Python name.
-    `old`, when given, is the name the caller saw: refused if the feature no longer has it (the file changed)."""
+def _check_new_name(tree, name):
+    """Refuse a new name that isn't free: not a Python name, already used in the file, or a build123d, caad or
+    Python name (renaming features and parts, docs/09 and docs/08)."""
     import builtins
     import keyword
-    feats = analyze(src)["features"]
-    if not 0 <= index < len(feats):
-        raise ValueError(f"There is no feature {index}.")
-    seen, old, name = old, feats[index]["name"], (name or "").strip()
-    if not old:
-        raise ValueError("This feature has no name to rename.")
-    if isinstance(seen, str) and seen != old:
-        raise ValueError(f"The file changed: feature {index + 1} is {old} now, not {seen}. Try again.")
-    if name == old:
-        return src
     if not name.isidentifier() or keyword.iskeyword(name) or keyword.issoftkeyword(name):
         raise ValueError(f"{name!r} isn't a Python name: letters, digits and _, not starting with a digit.")
-    tree = ast.parse(src)
     taken = set()
     for n in ast.walk(tree):
         if isinstance(n, ast.Name):
@@ -1127,6 +1114,51 @@ def rename_feature(src, index, name, old=None):
     import caad
     if hasattr(build123d, name) or hasattr(caad, name) or hasattr(builtins, name):
         raise ValueError(f"{name} is a name of {'build123d' if hasattr(build123d, name) else 'caad' if hasattr(caad, name) else 'Python'}: choose another.")
+
+
+def rename_part(src, old, name):
+    """Source with part `old` renamed to `name` (docs/08): its block (`as old`), `with old:` and every use of it in
+    the design (`old.faces()`, `old.part`, ...); only those names change. Refused when the name isn't free, or when
+    `old` is also assigned somewhere else."""
+    tree = ast.parse(src)
+    if old not in [n for _, n, new in _part_blocks(tree) if new]:
+        raise ValueError(f"There is no part {old} in this file.")
+    name = (name or "").strip()
+    if name == old:
+        return src
+    _check_new_name(tree, name)
+    nodes = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == old]
+    stores = sorted((n for n in nodes if isinstance(n.ctx, (ast.Store, ast.Del))), key=lambda n: (n.lineno, n.col_offset))
+    if len(stores) > 1:
+        raise ValueError(f"{old} is assigned again on line {stores[1].lineno}: rename it in the code.")
+    t = _Text(src)
+    out = src
+    for a, b in sorted({(t.start(n), t.end(n)) for n in nodes}, reverse=True):
+        out = out[:a] + name + out[b:]
+    before, after = analyze(src), analyze(out)
+    if [p["name"] for p in after["parts"]] != [name if p["name"] == old else p["name"] for p in before["parts"]] \
+            or len(after["features"]) != len(before["features"]):
+        raise ValueError("Renaming would change the timeline: rename it in the code.")
+    return out
+
+
+def rename_feature(src, index, name, old=None):
+    """Source with feature `index`'s name (`as sk1`, `pl1 = ...`) changed to `name`, and every later use of it
+    (`sk1.sketch`, `points(sk1)`, `Plane(pl1)`, ...): only those names change, nothing else (docs/09).
+    Refused when the name isn't free: a Python keyword, used in the file, or a build123d, caad or Python name.
+    `old`, when given, is the name the caller saw: refused if the feature no longer has it (the file changed)."""
+    feats = analyze(src)["features"]
+    if not 0 <= index < len(feats):
+        raise ValueError(f"There is no feature {index}.")
+    seen, old, name = old, feats[index]["name"], (name or "").strip()
+    if not old:
+        raise ValueError("This feature has no name to rename.")
+    if isinstance(seen, str) and seen != old:
+        raise ValueError(f"The file changed: feature {index + 1} is {old} now, not {seen}. Try again.")
+    if name == old:
+        return src
+    tree = ast.parse(src)
+    _check_new_name(tree, name)
     stmt = _feature_nodes(tree)[index][0]
     start = (stmt.lineno, stmt.col_offset)
     inside = lambda n: start <= (n.lineno, n.col_offset) and (n.end_lineno, n.end_col_offset) <= (stmt.end_lineno, stmt.end_col_offset)

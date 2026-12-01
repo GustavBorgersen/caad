@@ -71,6 +71,10 @@ export class Viewer {
   private faceOfTriangle = new Uint32Array(0);
   private faceVertices: [number, number][] = []; // [first vertex, last vertex] per face
   private facePart = new Uint8Array(0); // each face's part, in the order of mesh.parts
+  private edgePart = new Uint8Array(0); // each edge's part
+  private hiddenNames = new Set<string>(); // parts not drawn (and not picked), by name: kept across rebuilds
+  private hiddenParts = new Set<number>(); // the same, by their place in mesh.parts (worked out in applyHidden)
+  hoveredPart: number | null = null; // a part whose row in the parts list is hovered
   private edgeOfSegment = new Uint32Array(0);
   private edgeVertices: [number, number][] = [];
   // Wide lines for highlighted (agent), hovered and selected edges: one object and material per colour, as
@@ -145,7 +149,8 @@ export class Viewer {
       return [lo, hi];
     });
     this.facePart = new Uint8Array(mesh.faces.length);
-    (mesh.parts ?? []).forEach((p, i) => this.facePart.fill(i, p.faces[0], p.faces[0] + p.faces[1]));
+    this.edgePart = new Uint8Array(mesh.edges.length);
+    (mesh.parts ?? []).forEach((p, i) => { this.facePart.fill(i, p.faces[0], p.faces[0] + p.faces[1]); this.edgePart.fill(i, p.edges[0], p.edges[0] + p.edges[1]); });
     this.faces = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: 0.6, metalness: 0, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, // edges draw on top of faces
@@ -168,6 +173,7 @@ export class Viewer {
     lgeo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(segs.length), 3));
     this.edgeOfSegment = new Uint32Array(edgeOfSeg);
     this.edges = new THREE.LineSegments(lgeo, new THREE.LineBasicMaterial({ vertexColors: true }));
+    this.applyHidden();
 
     this.scene.add(this.faces, this.edges);
     this.applyFade();
@@ -658,6 +664,45 @@ export class Viewer {
     this.render();
   }
 
+  /** The parts' names, in the order of the mesh (their colours' order too). */
+  get partNames(): (string | null)[] { return (this.data?.parts ?? []).map((p) => p.name); }
+
+  /** Draw only the parts not named here (hidden parts aren't picked either). Kept across rebuilds by the page. */
+  setHiddenParts(names: Set<string>) {
+    this.hiddenNames = new Set(names);
+    this.applyHidden();
+    this.recolor();
+    this.render();
+  }
+
+  /** Mark a whole part (hovering its row in the parts list), or none. */
+  hoverPart(name: string | null) {
+    const i = name === null ? -1 : this.partNames.indexOf(name);
+    this.hoveredPart = i < 0 ? null : i;
+    this.recolor();
+    this.render();
+  }
+
+  /** The index buffers of faces and edges without the hidden parts: they aren't drawn, and rays don't hit them. */
+  private applyHidden() {
+    if (!this.faces || !this.edges || !this.data) return;
+    this.hiddenParts = new Set(this.partNames.flatMap((n, i) => (n !== null && this.hiddenNames.has(n) ? [i] : [])));
+    const mesh = this.data, fIdx: number[] = [], fOf: number[] = [], eIdx: number[] = [], eOf: number[] = [];
+    mesh.faces.forEach(([start, count], f) => {
+      if (this.hiddenParts.has(this.facePart[f])) return;
+      for (let i = start; i < start + count; i++) fIdx.push(mesh.indices[i]);
+      for (let t = 0; t < count / 3; t++) fOf.push(f);
+    });
+    this.edgeVertices.forEach(([first, last], e) => {
+      if (this.hiddenParts.has(this.edgePart[e])) return;
+      for (let v = first; v < last; v += 2) { eIdx.push(v, v + 1); eOf.push(e); }
+    });
+    this.faces.geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(fIdx), 1));
+    this.edges.geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(eIdx), 1));
+    this.faceOfTriangle = new Uint32Array(fOf);
+    this.edgeOfSegment = new Uint32Array(eOf);
+  }
+
   private applyFade() {
     if (!this.faces) return;
     this.faces.material.transparent = this.faded;
@@ -843,6 +888,7 @@ export class Viewer {
     const mark = (p: Pick, face: THREE.Color, edge: THREE.Color) =>
       p.kind === "face" ? paint(fc, this.faceVertices[p.index], face) : p.kind === "edge" ? paint(ec, this.edgeVertices[p.index], edge) : undefined;
     for (const p of this.agent) mark(p, COLORS.faceAgent, COLORS.edgeAgent);
+    if (this.hoveredPart !== null) this.faceVertices.forEach((r, f) => { if (this.facePart[f] === this.hoveredPart) paint(fc, r, COLORS.faceHover); });
     if (this.hovered) mark(this.hovered, COLORS.faceHover, COLORS.edgeHover);
     for (const p of this.selection) mark(p, COLORS.faceSelected, COLORS.edgeSelected);
     fc.needsUpdate = ec.needsUpdate = true;
@@ -866,7 +912,7 @@ export class Viewer {
     groups.forEach(([picks, color], i) => {
       const pos: number[] = [];
       for (const p of picks) {
-        if (p.kind !== "edge") continue;
+        if (p.kind !== "edge" || this.hiddenParts.has(this.edgePart[p.index])) continue;
         const pts = this.data!.edges[p.index].points;
         for (let k = 0; k + 5 < pts.length; k += 3) pos.push(...pts.subarray(k, k + 6));
       }
