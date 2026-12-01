@@ -260,6 +260,11 @@ export class Kernel {
   }
 
   /** Source with a feature's name and every later use of it changed; rejects (with the reason) when the name isn't free. */
+  /** Rename a part: its block, `with <part>:` and every use in the design (docs/08). */
+  async renamePart(src: string, old: string, name: string): Promise<string> {
+    return (await this.call<{ value: string }>("rename_part", [src, old, name])).value;
+  }
+
   async renameFeature(src: string, index: number, name: string, old: string): Promise<string> {
     return (await this.call<{ value: string }>("rename_feature", [src, index, name, old])).value;
   }

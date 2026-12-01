@@ -1,7 +1,7 @@
 # CAAD — Parts and mates
 
 **Date:** 2026-11-28
-**Status:** Agreed in a discussion (the workflow first, then checked in the kernel); naming, the `designs/` folder, export and import added the same day; the build order split into pull-request-sized steps 2026-12-01 (see *Build order*); step 1 (several parts in the kernel and the view) built 2026-12-01
+**Status:** Agreed in a discussion (the workflow first, then checked in the kernel); naming, the `designs/` folder, export and import added the same day; the build order split into pull-request-sized steps 2026-12-01 (see *Build order*); steps 1 (several parts in the kernel and the view) and 2 (parts in the Timeline tab) built 2026-12-01
 **Part of:** [04 — Roadmap](04-roadmap.md), phase 2 ("Parts and mates"), which replaces the separate *part studio* and *assembly* phases; builds on [05 — Feature model](05-feature-model.md) and [09 — Design goals](09-design-and-workflow.md)
 
 ## Problem
@@ -120,7 +120,8 @@ The kernel runs the file as today. Every part is built as drawn and the caad hel
 ### The view and the panels
 
 - **Each part has its own colour**, from a small palette of tokens (doc 10). The selection and hover colours stay the same for all parts (goal 8).
-- **The Timeline tab** lists the parts above the features: name, colour, visibility, and a pin for fixed. Each feature row has a stripe in its part's colour; mate rows have a link icon and read `m1 · Revolute box ↔ lid · 60°`.
+- **The Timeline tab** lists the parts above the features when a design has more than one (a single part needs no list): colour, name, visibility (an eye), and later a pin for fixed. Hovering a part's row marks the whole part in the view; <kbd>F2</kbd>, a double-click or its menu renames it. Each feature row has a stripe in its part's colour; mate rows have a link icon and read `m1 · Revolute box ↔ lid · 60°`.
+- **Hiding a part** is view state, not code: hidden parts aren't drawn or picked, and stay hidden for that file while the page is open.
 - **Sketching on a moved part:** the sketch editor shows the sketch where the part is now, while the sketch itself is stored relative to the part as drawn. Sketches, planes and previews are drawn with their part's placement.
 - **New part, or add to a part.** *Extrude* (and *Revolve*) get a *Part* field: *New part*, or one of the file's parts. Along with *Add* / *Remove* / *Intersect*, this answers the roadmap's "new part or add to part":
   - *New part* writes a new block;
@@ -238,7 +239,7 @@ In the page's kernel (build123d 0.13 in Node, as the tests boot it):
 | :-- | :-- | :-- | :-- |
 | **0** | **The plan** (this section) | The steps, the worked example, orientation | Agreed and in the repo |
 | **1** (done) | **Several parts in the kernel and the view** | `analyze` and `run` with several top-level `BuildPart` blocks and `with <part>:` (features in file order, interleaved); every feature knows its part; one mesh per part, each in its own colour (tokens, doc 10); selection and its selectors know their part; rollback, errors, dialogs, delete, rename and sketches work in any block; parameters stay the top-level lines before the first block. Agent: parts in `get_timeline`, the guide's *Part files* section | A hand-written box-and-lid design shows both parts and is edited like any part; files with one part behave exactly as before |
-| **2** | **Parts in the Timeline tab** | The parts list above the features (name, colour, show/hide), a stripe in its part's colour on each feature row, renaming a part (<kbd>F2</kbd>: the block and every reference in the design), the part in the selection chip. Agent: rename in the guide | Parts can be seen, hidden and renamed in the GUI |
+| **2** (done) | **Parts in the Timeline tab** | The parts list above the features (name, colour, show/hide), a stripe in its part's colour on each feature row, renaming a part (<kbd>F2</kbd>: the block and every reference in the design), the part in the selection chip. Agent: rename in the guide | Parts can be seen, hidden and renamed in the GUI |
 | **3** | **Making parts in the GUI** | The *Part* field in Extrude and Revolve: *New part* with a name (prefilled `partN`, typed names made into Python names) writes a new block, or one of the design's parts writes `with <part>:` when it isn't the current block; new features land in the right block at the rollback bar. Agent: the guide | The box and lid can be modelled in one file from the GUI alone |
 | **4** | **The designs folder and new examples** | `parts/` → `designs/` (`project.ts`, `files.ts`, doc 07, CLAUDE.md, the guide, the tests); the Files tree shows each design's parts under it; the *Assemblies* group and `assemblies/` go. The bundled examples rewritten from scratch: single-part designs and the box with its lid as one design. Breaking, as decided: nothing is migrated | Projects use `designs/`; the examples show several parts |
 | **5** | **Export per part and per design** | Right-click a part (the parts list, the Files tree, the view): that part as drawn. Right-click a design or the top bar's *Export*: STEP as one assembly with labelled parts, STL one file per part (a zip when downloading). `export_part` takes a part name | The export rules above work |

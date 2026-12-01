@@ -53,10 +53,66 @@ function split(f: Feature): { name: string | null; what: string } {
   return { name: f.name, what: what || f.kind };
 }
 
+/** The colour token of a design's part, by its place among the parts (the view uses the same order: docs/10). */
+export const partToken = (i: number) => (i % 5 === 0 ? "--part-hi" : `--part-${(i % 5) + 1}`);
+
+export type PartHandlers = {
+  hover: (part: string | null) => void;
+  toggle: (part: string) => void;
+  rename: (part: string) => void;
+  menu: (part: string, at: { x: number; y: number }) => void;
+};
+
+/** The part whose row in the parts list has the keyboard focus (F2), or null. */
+export function focusedPart(el: HTMLElement): string | null {
+  const a = document.activeElement as HTMLElement | null;
+  return a && el.contains(a) && a.matches("li.part[data-part]") ? a.dataset.part! : null;
+}
+
+/**
+ * The design's parts above its features (docs/08), when it has more than one: each part's colour, name and eye.
+ * One part needs no list (goal 4: no clutter).
+ */
+export function renderParts(el: HTMLElement, result: BuildResult | null, hidden: Set<string>, h: PartHandlers) {
+  const focused = focusedPart(el);
+  // The rows are replaced, so the one under the mouse never hears it leave: clear the part's mark (the next mouse
+  // move over a row marks it again).
+  if (el.querySelector("li.part:hover")) h.hover(null);
+  el.replaceChildren();
+  const parts = (result?.timeline?.parts ?? []).filter((p) => p.name);
+  el.hidden = parts.length < 2;
+  if (el.hidden) return;
+  const failing = result?.error?.feature != null ? result.timeline?.features[result.error.feature]?.part : null;
+  const head = Object.assign(document.createElement("li"), { className: "section-label", textContent: "Parts" });
+  el.append(head);
+  parts.forEach((p, i) => {
+    const name = p.name!, off = hidden.has(name);
+    const li = document.createElement("li");
+    li.className = `part${off ? " hidden-part" : ""}`;
+    li.dataset.part = name;
+    li.tabIndex = 0;
+    li.style.setProperty("--swatch", `var(${partToken(i)})`);
+    li.title = `${name}: hover to see it in the view · ${off ? "show it" : "hide it"} with the eye · F2 or double-click renames it · right-click for more`;
+    li.innerHTML = `<span class="swatch"></span><span class="label"><span class="n tn">${esc(name)}</span></span><span class="marks">` +
+      `${failing === name ? '<i class="mark-err" title="A feature of this part failed"></i>' : ""}` +
+      `<button class="eye" title="${off ? "Show" : "Hide"} ${esc(name)}" aria-label="${off ? "Show" : "Hide"} ${esc(name)}" aria-pressed="${off}">${icon(off ? "eyeOff" : "eye")}</button></span>`;
+    li.querySelector<HTMLButtonElement>(".eye")!.onclick = (e) => { e.stopPropagation(); h.toggle(name); };
+    li.ondblclick = () => { if (!li.classList.contains("editing")) h.rename(name); };
+    li.oncontextmenu = (e) => { e.preventDefault(); h.menu(name, { x: e.clientX, y: e.clientY }); };
+    li.onmouseover = () => h.hover(name);
+    li.onmouseleave = () => h.hover(null);
+    el.append(li);
+  });
+  if (focused !== null) el.querySelector<HTMLElement>(`li.part[data-part="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+
 export function renderTimeline(el: HTMLElement, result: BuildResult | null, h: TimelineHandlers, marks: TimelineMarks = { agent: new Set(), active: null }) {
   const focused = focusedFeature(el); // keeps the keyboard focus on its row when the timeline is redrawn
   el.replaceChildren();
   const feats = result?.timeline?.features ?? [];
+  // Several parts: each row has a stripe in its part's colour (docs/08).
+  const partIndex = new Map((result?.timeline?.parts ?? []).map((p, i) => [p.name, i]));
+  el.classList.toggle("several-parts", partIndex.size > 1);
   const last = feats.length - 1;
   const rolledBack = result?.upto != null && result.upto < last;
 
@@ -69,6 +125,7 @@ export function renderTimeline(el: HTMLElement, result: BuildResult | null, h: T
     li.className = `feature ${f.status}${f.sketch?.dof ? " under" : ""}${f.sketch?.message ? " warn" : ""}${marks.active === f.index ? " active" : ""}${marks.cursor === f.index ? " at-cursor" : ""}`;
     li.dataset.index = String(f.index);
     li.tabIndex = 0;
+    if (partIndex.size > 1 && partIndex.has(f.part)) { li.style.setProperty("--stripe", `var(${partToken(partIndex.get(f.part)!)})`); li.dataset.part = f.part ?? ""; }
     li.title = `${f.label}${f.sketch ? ` — ${sketchStatus(f.sketch)}` : ""}\nLine ${f.line}${f.end > f.line ? `–${f.end}` : ""} · click to roll back to here · double-click to ${f.tier === "code" ? "show its code" : "edit"} · right-click for more${f.name ? " · F2 renames it" : ""}` +
       (f.status === "error" && result?.error ? `\n${result.error.message}` : "");
     const { name, what } = split(f);

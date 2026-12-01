@@ -64,3 +64,64 @@ step("selecting a lid face: the chip's selector starts from the lid", async () =
   check(true, "the selector names the lid");
   await app.shot("parts-design.png");
 });
+
+step("the parts list above the features: each part's colour and name; feature rows striped in their part's colour", async () => {
+  const rows = await page.$$eval("#part-list li.part", (ls) => ls.map((l) => ({ name: l.dataset.part, swatch: getComputedStyle(l.querySelector(".swatch")).backgroundColor })));
+  check(rows.map((r) => r.name).join() === "box,lid" && rows[0].swatch !== rows[1].swatch, "two rows, two colours", rows);
+  const stripes = await page.$$eval("#timeline li.feature", (ls) => ls.map((l) => l.dataset.part));
+  check(stripes.join() === "box,box,lid,lid,box", "each feature row knows its part (the stripe)", stripes);
+});
+
+step("hiding the lid: not drawn, not picked; the eye shows it again", async () => {
+  const lidFaces = () => page.evaluate(() => { const v = window.caad.viewer, [, lid] = v.data.parts; return [...v.faceOfTriangle].filter((f) => f >= lid.faces[0]).length; });
+  check(await lidFaces() > 0, "the lid's triangles are drawn");
+  await page.click('#part-list li[data-part="lid"] .eye');
+  await page.waitForFunction(() => document.querySelector('#part-list li[data-part="lid"]')?.classList.contains("hidden-part"), { timeout: 5000 });
+  check(await lidFaces() === 0, "hidden: none of the lid's triangles are drawn (so none are picked)");
+  await page.evaluate(() => { window.caad.state.upto = null; window.caad.rebuild(); });
+  await page.waitForFunction(() => !window.caad.kernel.buildInflight, { timeout: 30_000 });
+  check(await lidFaces() === 0, "and it stays hidden after a rebuild");
+  await page.click('#part-list li[data-part="lid"] .eye');
+  await page.waitForFunction(() => !document.querySelector('#part-list li[data-part="lid"]')?.classList.contains("hidden-part"), { timeout: 5000 });
+  check(await lidFaces() > 0, "shown again");
+});
+
+step("hovering a part's row marks the whole part in the view", async () => {
+  const colours = () => page.evaluate(() => {
+    const v = window.caad.viewer, [box, lid] = v.data.parts, c = v.faces.geometry.getAttribute("color");
+    const at = (f) => { const i = v.faceVertices[f][0]; return [c.getX(i), c.getY(i), c.getZ(i)].map((x) => x.toFixed(3)).join(); };
+    return { lid: at(lid.faces[0]), lid2: at(lid.faces[0] + 1), box: at(box.faces[0]) };
+  });
+  await page.mouse.move(5, 5); // off the lid's row (the last step clicked its eye)
+  await page.waitForFunction(() => window.caad.viewer.hoveredPart === null, { timeout: 5000 });
+  const before = await colours();
+  await page.hover('#part-list li[data-part="lid"]');
+  const during = await colours();
+  check(during.lid !== before.lid && during.lid === during.lid2 && during.box === before.box, "the lid's faces turn the hover colour, the box stays", { before, during });
+  await page.mouse.move(5, 5);
+  await page.waitForFunction((b) => { const v = window.caad.viewer, c = v.faces.geometry.getAttribute("color"), i = v.faceVertices[v.data.parts[1].faces[0]][0]; return [c.getX(i), c.getY(i), c.getZ(i)].map((x) => x.toFixed(3)).join() === b; }, { timeout: 5000 }, before.lid);
+});
+
+step("F2 on a part renames its block and every use; Undo renames it back", async () => {
+  await page.focus('#part-list li[data-part="lid"]');
+  await page.keyboard.press("F2");
+  await page.waitForSelector("#part-list li.editing input", { timeout: 5000 });
+  await page.keyboard.down("Control"); await page.keyboard.press("a"); await page.keyboard.up("Control");
+  await page.keyboard.type("cap");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => window.caad.state.result?.timeline?.parts?.map((p) => p.name).join() === "box,cap" && !window.caad.kernel.buildInflight, { timeout: 30_000 });
+  const code = await page.evaluate(() => window.caad.editor.text);
+  check(code.includes("with BuildPart() as cap:") && !/\blid\b/.test(code), "the block is cap now", code);
+  check(/Renamed lid to cap/.test(await app.message()), "the message says so, with Undo", await app.message());
+  await page.evaluate(() => [...document.querySelectorAll("#messages button")].find((b) => b.textContent === "Undo").click());
+  await page.waitForFunction(() => window.caad.state.result?.timeline?.parts?.map((p) => p.name).join() === "box,lid" && !window.caad.kernel.buildInflight, { timeout: 30_000 });
+  check((await page.evaluate(() => window.caad.editor.text)).includes("with BuildPart() as lid:"), "Undo: lid again");
+});
+
+step("the selection chip names the part", async () => {
+  const index = await page.evaluate(async () => (await window.caad.kernel.resolve("face", "lid.faces().sort_by(Axis.Z)[-1]")).value[0]);
+  await page.evaluate((i) => { window.caad.viewer.setSelection([{ kind: "face", index: i }]); window.caad.viewer.onSelect(window.caad.viewer.selection); }, index);
+  await page.waitForFunction(() => /^lid · Face · plane/.test(document.querySelector("#selection .title")?.textContent ?? ""), { timeout: 10_000 });
+  check(true, "lid · Face · plane");
+  await app.shot("parts-list.png");
+});

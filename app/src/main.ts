@@ -17,7 +17,7 @@ import { folderProblem } from "./browser";
 import { VERSION } from "./version";
 import { Sketcher, TOOLS } from "./sketcher";
 import { setTheme, themeChoice, type ThemeChoice } from "./theme";
-import { focusedFeature, markCursor, renderTimeline, type AddKind } from "./timeline";
+import { focusedFeature, focusedPart, markCursor, renderParts, renderTimeline, type AddKind } from "./timeline";
 import { makeTools } from "./tools";
 import { ask, esc, inlineName, lastMessage, menu, message, mountMessages, popover, shortcutSheet, type MenuItem, type MenuSection } from "./ui";
 import { ViewCube } from "./viewcube";
@@ -55,7 +55,9 @@ const state = {
   cursorFeature: null as number | null, // the feature the cursor in the code is in
   cursorLine: null as number | null, // the line it is on, while the code has the focus
   timelineStale: false, // a build came in while a row's name was being typed: redraw the timeline after it
+  hidden: new Map<string, Set<string>>(), // per file: the parts hidden in the view (view state for this session, not code)
 };
+const hiddenParts = () => (state.path ? state.hidden.get(state.path) : undefined) ?? new Set<string>();
 
 /** A hint, a result or an error: CAAD's own message at the bottom of the view (no popups). */
 const say = (text: string, error = false) => message(text, { error });
@@ -142,9 +144,16 @@ function featureText(src: string, f: Feature): string {
 /** The timeline, with the agent's marks and the feature being edited. */
 function showTimeline() {
   // Not while a row's name is being typed: redrawing would take the field away. Renaming redraws when it ends.
-  if ($("timeline").querySelector("li.editing")) { state.timelineStale = true; return; }
+  if ($("timeline").querySelector("li.editing") || $("part-list").querySelector("li.editing")) { state.timelineStale = true; return; }
   state.timelineStale = false;
   const r = state.result;
+  viewer.setHiddenParts(hiddenParts());
+  renderParts($("part-list"), r, hiddenParts(), {
+    hover: (p) => viewer.hoverPart(p),
+    toggle: (p) => togglePart(p),
+    rename: (p) => renamePart(p),
+    menu: (p, at) => partMenu(p, at),
+  });
   const feats = r?.timeline?.features ?? [];
   const marked = state.path ? state.agent.get(state.path) : undefined;
   const agent = new Set(marked ? feats.filter((f) => marked.has(featureText(editor.text, f))).map((f) => f.index) : []);
@@ -197,7 +206,7 @@ async function describeSelection(picks: { kind: Kind | "region"; index: number }
   const measures = parts.length > 1 ? await kernel.measure(parts) : undefined;
   if (gen !== state.result?.gen || infos.some((i) => i.gen !== gen) || (measures && measures.gen !== gen)) return; // the model changed meanwhile
   state.selection = infos;
-  renderSelection($("selection"), infos, viewer.selectedRegions, measures);
+  renderSelection($("selection"), infos, viewer.selectedRegions, measures, (state.result?.timeline?.parts?.length ?? 0) > 1);
   refreshCommands();
 }
 
@@ -727,6 +736,48 @@ async function renameFeature(f: Feature) {
   message(`Renamed ${f.name} to ${name}`, { action: "Undo", run: () => undo() });
 }
 
+/** Hide or show a part in the view (docs/08): view state, kept for this file during the session. */
+function togglePart(part: string, show?: boolean) {
+  if (!state.path) return;
+  const hidden = new Set(hiddenParts());
+  if (show ?? hidden.has(part)) hidden.delete(part); else hidden.add(part);
+  state.hidden.set(state.path, hidden);
+  showTimeline();
+}
+
+/** Rename a part in its row: its block and every use of it in the design (docs/08), with Undo in the message. */
+async function renamePart(part: string) {
+  if (featureDialog.open || sketcher.active || !state.path) return;
+  const li = $("part-list").querySelector<HTMLElement>(`li.part[data-part="${CSS.escape(part)}"]`);
+  if (!li || li.classList.contains("editing")) return;
+  const taken = new Set([...(state.result?.timeline?.parts ?? []).map((p) => p.name), ...(state.result?.timeline?.features ?? []).map((f) => f.name)]
+    .filter((n): n is string => !!n && n !== part));
+  const name = await inlineName(li, {
+    value: part,
+    check: (n) => !n ? "Type a name." : !PY_NAME.test(n) ? "Names are Python names: letters, digits and _, not starting with a digit." : taken.has(n) ? `${n} is already a name in this design.` : null,
+    hint: (n) => n === part ? "Enter keeps the name" : `Enter renames the part ${part} and its uses to ${n}`,
+  });
+  if (li.isConnected) li.focus({ preventScroll: true });
+  if (state.timelineStale) showTimeline();
+  if (!name || name === part || !state.path) return;
+  let src;
+  try { src = await kernel.renamePart(editor.text, part, name); }
+  catch (e) { say((e as Error).message.replace(/^\w*Error: /, ""), true); return; }
+  const hidden = state.hidden.get(state.path);
+  if (hidden?.delete(part)) hidden.add(name); // a hidden part stays hidden under its new name
+  await applyCode(state.path, src, `Renamed ${part} to ${name}`);
+  message(`Renamed ${part} to ${name}`, { action: "Undo", run: () => undo() });
+}
+
+function partMenu(part: string, at: { x: number; y: number }) {
+  const hidden = hiddenParts();
+  menu(at, [{ header: `${part} · part`, items: [
+    { label: "Rename", icon: "rename", key: "f2", run: () => renamePart(part) },
+    { label: hidden.has(part) ? "Show" : "Hide", icon: hidden.has(part) ? "eye" : "eyeOff", run: () => togglePart(part) },
+    { label: "Show all parts", icon: "eye", disabled: !hidden.size, run: () => { if (state.path) state.hidden.delete(state.path); showTimeline(); } },
+  ] }]);
+}
+
 /** The feature the cursor in the code is in, marked in the timeline (docs/09: code and timeline map one to one). */
 function cursorAt(line: number | null) {
   state.cursorLine = line;
@@ -999,7 +1050,9 @@ register(
   { id: "code", label: "Show or hide the code", icon: "code", key: "ctrl+j", run: () => showCode(document.body.classList.contains("code-hidden")) },
   { id: "escape", label: "Back out: cancel the dialog, clear the selection", key: "escape", mode: "part",
     run: () => { if (featureDialog.open) featureDialog.cancel(); else if (!$("project-panel").hidden) { $("project-panel").hidden = true; } else clearSelection(); } },
-  { id: "rename", label: "Rename the file or feature", key: "f2", mode: "part", enabled: () => !!files.focused() || !!focusedNamed(), run: () => {
+  { id: "rename", label: "Rename the file, part or feature", key: "f2", mode: "part", enabled: () => !!files.focused() || !!focusedNamed() || !!focusedPart($("part-list")), run: () => {
+    const p = focusedPart($("part-list"));
+    if (p) { renamePart(p); return; }
     const f = focusedNamed();
     if (f) { renameFeature(f); return; }
     const r = files.focused();

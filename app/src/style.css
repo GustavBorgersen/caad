@@ -190,6 +190,23 @@ body.code-hidden:not(.docked) #toggle-code { display: flex; align-items: center;
 .rollback-bar span { position: absolute; right: 0; top: -4px; padding: 0 4px; font-size: var(--fs-xs); color: var(--accent-text); background: var(--panel); display: none; }
 .rollback-bar.back span { display: block; }
 .timeline-empty { padding: 10px 14px; color: var(--muted); font-size: var(--fs-s); }
+/* a design's parts (docs/08): the list above the features, and a stripe in its part's colour on each feature row */
+#part-list { list-style: none; margin: 0; padding: 0 0 6px; border-bottom: 1px solid var(--line); }
+#part-list .section-label { padding-top: 8px; }
+.part { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 6px; min-height: 28px; padding: 2px 12px 2px 14px; cursor: default; }
+.part:hover { background: var(--panel-2); }
+.part:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.part .swatch { width: 14px; height: 14px; margin: auto; border-radius: 4px; background: var(--swatch); border: 1px solid var(--edge); }
+.part .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.part .label .n { font: 600 var(--fs-s) var(--mono); }
+.part .marks { display: flex; align-items: center; gap: 6px; }
+.part .eye { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--faint); }
+.part:hover .eye, .part .eye[aria-pressed="true"] { color: var(--muted); }
+.part .eye:hover { color: var(--text); background: var(--panel); }
+.part .eye .i { width: 15px; height: 15px; }
+.part.hidden-part .label, .part.hidden-part .swatch { opacity: .45; }
+.part .edit { display: inline-flex; width: 9em; font: 600 var(--fs-s) var(--mono); }
+#timeline.several-parts .feature[data-part]::before { content: ""; position: absolute; left: 4px; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: color-mix(in srgb, var(--stripe), var(--part-lo) 35%); }
 .printed { padding: 2px 14px 8px; color: var(--muted); font-size: var(--fs-s); }
 
 /* parameters */
@@ -337,7 +354,7 @@ body.code-hidden #code, body.docked #code { display: none; }
 #feature-panel .actions button.primary kbd { color: var(--on-accent); background: rgba(255, 255, 255, .18); border-color: transparent; }
 #feature-panel .actions kbd { border-color: transparent; }
 #feature-panel .spacer { flex: 1; min-height: 12px; }
-body.editing-feature #timeline, body.editing-feature #code, body.editing-feature #parts, body.editing-feature #params { pointer-events: none; opacity: .6; }
+body.editing-feature #timeline, body.editing-feature #part-list, body.editing-feature #code, body.editing-feature #parts, body.editing-feature #params { pointer-events: none; opacity: .6; }
 
 /* sketch panel */
 #sketch-panel .section-label { padding-left: 16px; }
