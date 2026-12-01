@@ -1959,6 +1959,21 @@ def set_project(files):
     _forget_project_modules()
 
 
+def _project_files():
+    """The project's current files in the kernel, as {path in project: source}."""
+    import os
+    out = {}
+    if not os.path.isdir(_PROJECT_DIR):
+        return out
+    for root, _, names in os.walk(_PROJECT_DIR):
+        for name in names:
+            path = os.path.join(root, name)
+            rel = os.path.relpath(path, _PROJECT_DIR).replace("\\", "/")
+            with open(path) as f:
+                out[rel] = f.read()
+    return out
+
+
 def _forget_project_modules():
     """Drop the project's modules, so the next import reads their current files."""
     import importlib
@@ -2047,6 +2062,23 @@ def run(src, filename="part.py", upto=None):
             "sketches": _sketch_outlines(ns, feats, last), "planes": _plane_outlines(ns, feats, last, shape),
             "summary": _summary(shape) if mesh else None, "params": _params(src, ns),
             "times": {"build": round(t1 - t0, 3), "mesh": round(t2 - t1, 3)}}
+
+
+def render_part(src, filename="part.py", upto=None, files=None):
+    """Build and tessellate a part for an offscreen render, without changing the open part."""
+    had_current = "_current" in globals()
+    current = globals().get("_current")
+    project = _project_files()
+    try:
+        if files is not None:
+            set_project(files)
+        return run(src, filename, upto)
+    finally:
+        set_project(project)
+        if had_current:
+            globals()["_current"] = current
+        elif "_current" in globals():
+            del globals()["_current"]
 
 
 def _param_nodes(src):
@@ -2519,6 +2551,34 @@ def snippet(code):
         line = _error_line(e, "<snippet>")
         error = f"{type(e).__name__}: {e}" + (f" (line {line})" if line else "")
     return {"output": out.getvalue()[-8000:], "value": None if value is None else _describe(value), "error": error}
+
+
+def render_snippet(code):
+    """Run code and tessellate its result (a Shape or a list of Shapes) for offscreen rendering."""
+    import contextlib
+    import io
+    from build123d import Shape
+    env = _env()
+    cur = globals().get("_current") or {}
+    env["part"] = cur.get("shape")
+    out = io.StringIO()
+    try:
+        tree = ast.parse(code, "<snippet>")
+        last = tree.body.pop() if tree.body and isinstance(tree.body[-1], ast.Expr) else None
+        with contextlib.redirect_stdout(out):
+            exec(compile(tree, "<snippet>", "exec"), env)
+            value = eval(compile(ast.Expression(last.value), "<snippet>", "eval"), env) if last is not None else None
+    except Exception as e:  # noqa: BLE001
+        line = _error_line(e, "<snippet>")
+        raise ValueError(f"{type(e).__name__}: {e}" + (f" (line {line})" if line else "")) from None
+    if isinstance(value, Shape):
+        shapes = [value]
+    elif isinstance(value, list) and value and all(isinstance(v, Shape) for v in value):
+        shapes = value
+    else:
+        raise ValueError("The snippet's last expression must be a Shape or a non-empty list of Shapes.")
+    return {"output": out.getvalue()[-8000:], "meshes": [tessellate(s) for s in shapes if s is not None and not s.is_null],
+            "summaries": [_summary(s) for s in shapes if s is not None and not s.is_null]}
 
 
 _API_CLASSES = ["Shape", "ShapeList", "Part", "Sketch", "Curve", "Solid", "Face", "Edge", "Wire", "Vertex",

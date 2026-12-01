@@ -35,7 +35,8 @@ async function download(url: string): Promise<Response> {
 type RunRequest =
   | { id: number; type: "run"; src: string; filename: string; upto: number | null }
   | { id: number; type: "call"; fn: "select" | "resolve" | "snippet" | "api_help" | "highlight_indices" | "sketch_plane"
-    | "read_feature" | "patch_feature" | "feature_values" | "insert_feature" | "delete_feature" | "sketch_open" | "sketch_action" | "sketch_convert" | "sketch_regions" | "set_project" | "export_part" | "patch_param"; args: unknown[] };
+    | "read_feature" | "patch_feature" | "feature_values" | "insert_feature" | "delete_feature" | "sketch_open" | "sketch_action" | "sketch_convert" | "sketch_regions" | "set_project" | "export_part" | "patch_param"
+    | "render_part" | "render_snippet"; args: unknown[] };
 
 const t0 = performance.now();
 const seconds = () => ((performance.now() - t0) / 1000).toFixed(1);
@@ -81,7 +82,22 @@ function handle(req: RunRequest) {
     const r = py.globals.get(req.fn)(...req.args.map((a) => py.toPy(a)));
     const result = r?.toJs ? r.toJs({ dict_converter: Object.fromEntries }) : r;
     r?.destroy?.();
-    postMessage({ type: "result", id: req.id, gen, result });
+    const transfer: Transferable[] = [];
+    if (result?.mesh) {
+      result.mesh.positions = new Float32Array(result.mesh.positions);
+      result.mesh.indices = new Uint32Array(result.mesh.indices);
+      transfer.push(result.mesh.positions.buffer, result.mesh.indices.buffer);
+      for (const e of result.mesh.edges ?? []) { e.points = new Float32Array(e.points); transfer.push(e.points.buffer); }
+    }
+    if (result?.meshes) {
+      for (const mesh of result.meshes) {
+        mesh.positions = new Float32Array(mesh.positions);
+        mesh.indices = new Uint32Array(mesh.indices);
+        transfer.push(mesh.positions.buffer, mesh.indices.buffer);
+        for (const e of mesh.edges ?? []) { e.points = new Float32Array(e.points); transfer.push(e.points.buffer); }
+      }
+    }
+    postMessage({ type: "result", id: req.id, gen, result }, transfer);
     return;
   }
   const r = run!(req.src, req.filename, req.upto ?? undefined); // undefined becomes None (null would be JsNull)

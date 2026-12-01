@@ -126,6 +126,22 @@ export type BuildResult = {
 export type Kind = "face" | "edge";
 /** What measure() gives for a selection of two or more (the angle only between flat faces or straight edges). */
 export type Measures = { distance?: number; angle?: number; total_area?: number; total_length?: number };
+export type RenderPartResult = {
+  ok: boolean;
+  timeline: { part: string | null; block_line: number | null; features: Feature[] } | null;
+  upto: number | null;
+  error: { feature: number | null; line: number | null; message: string } | null;
+  mesh: Mesh | null;
+  summary: { type: string; faces: number; edges: number; bbox: number[]; volume?: number } | null;
+  times: { build: number; mesh: number };
+  gen: number;
+};
+export type RenderSnippetResult = {
+  output: string;
+  meshes: Mesh[];
+  summaries: Array<{ type: string; faces: number; edges: number; bbox: number[]; volume?: number }>;
+  gen: number;
+};
 export type SelectedItem = { kind: Kind; index: number; type: string; [prop: string]: unknown };
 export type Selector = { expr: string; fragile: boolean };
 export type SelectInfo = { items: SelectedItem[]; selectors: Selector[]; gen: number };
@@ -188,6 +204,16 @@ export class Kernel {
   /** Run code against a copy of the open part's namespace (for the agent). */
   snippet(code: string): Promise<{ output: string; value: unknown; error: string | null; gen: number }> {
     return this.call("snippet", [code]);
+  }
+
+  /** Build and tessellate a part for offscreen rendering, without changing the open part. */
+  renderPart(src: string, filename: string, upto?: number, files: Record<string, string> = {}): Promise<RenderPartResult> {
+    return this.call("render_part", [src, filename, upto, files]);
+  }
+
+  /** Tessellate shapes returned by a snippet's last expression (Shape or list of Shapes). */
+  renderSnippet(code: string): Promise<RenderSnippetResult> {
+    return this.call("render_snippet", [code]);
   }
 
   /** Signature and docs of a build123d name, from the page's own build123d. */

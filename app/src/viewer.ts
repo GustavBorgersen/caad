@@ -9,6 +9,9 @@ import type { Mesh, PlaneOutline, SketchOutline } from "./kernel";
 import { onThemeChange, reduceMotion, token } from "./theme";
 
 export type SketchPlane = { origin: number[]; x: number[]; y: number[]; z: number[] };
+export type RenderView = "current" | "iso" | "front" | "back" | "top" | "bottom" | "left" | "right";
+export type RenderSection = { plane: "XY" | "XZ" | "YZ"; offset?: number };
+export type RenderOptions = { view?: RenderView; width?: number; height?: number; zoom?: number; region?: [number, number, number, number, number, number]; section?: RenderSection };
 
 /** Takes over the pointer while sketching (the camera still orbits with drag, unless the tool takes it). */
 export interface PointerTool {
@@ -438,20 +441,24 @@ export class Viewer {
   }
 
   private offscreen: THREE.WebGLRenderer | null = null;
+  private offscreenRenderer(): THREE.WebGLRenderer {
+    if (!this.offscreen) {
+      this.offscreen = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+      this.offscreen.setClearColor(COLORS.background);
+    }
+    return this.offscreen;
+  }
 
   /**
    * PNG (base64, no data: prefix) for the agent. "current" is the user's camera; named views frame the
    * whole part from that side. The user's view is not changed.
    */
-  renderImage(view = "current", width = 800, height = 600): string {
-    if (!this.offscreen) {
-      this.offscreen = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-      this.offscreen.setClearColor(COLORS.background);
-    }
-    this.offscreen.setSize(width, height, false);
+  renderImage(view: RenderView = "current", width = 800, height = 600): string {
+    const offscreen = this.offscreenRenderer();
+    offscreen.setSize(width, height, false);
     const cam = this.camera.clone();
     cam.aspect = width / height;
-    const dirs: Record<string, [number, number, number]> = {
+    const dirs: Record<Exclude<RenderView, "current">, [number, number, number]> = {
       iso: [1, -1.2, 0.9], front: [0, -1, 0], back: [0, 1, 0], top: [0, 0, 1], bottom: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0],
     };
     if (view !== "current" && this.data && dirs[view]) {
@@ -475,11 +482,110 @@ export class Viewer {
     cam.updateMatrixWorld();
     const res = this.lineResolution.clone();
     this.lineResolution.set(width, height);
-    this.offscreen.render(this.scene, cam);
+    offscreen.render(this.scene, cam);
     this.lineResolution.copy(res);
     this.scene.remove(cam);
     this.camera.add(this.sun);
-    return this.offscreen.domElement.toDataURL("image/png").split(",")[1];
+    return offscreen.domElement.toDataURL("image/png").split(",")[1];
+  }
+
+  /** Offscreen PNG from one or more meshes, without changing the user's scene/camera/open file. */
+  renderMeshes(meshes: Mesh[], { view = "current", width = 800, height = 600, zoom = 1, region, section }: RenderOptions = {}): string {
+    if (!meshes.length) return this.renderImage(view, width, height);
+    const offscreen = this.offscreenRenderer();
+    offscreen.localClippingEnabled = !!section;
+    offscreen.setSize(width, height, false);
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(COLORS.background);
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x8090a0, 1.6);
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+    sun.position.set(1, -1, 2);
+    const cam = this.camera.clone();
+    cam.aspect = width / height;
+    cam.clear();
+    cam.add(sun);
+    scene.add(hemi, cam);
+    const clip = section ? this.clipPlane(section, region ?? this.meshesBbox(meshes)) : null;
+    const clips = clip ? [clip] : [];
+    const partColors = [COLORS.face, mix(token("--part-hi"), token("--accent"), 0.25), mix(token("--part-hi"), token("--agent"), 0.25),
+      mix(token("--part-hi"), token("--sel-hi"), 0.25), mix(token("--part-hi"), token("--hov-hi"), 0.25)];
+    const made: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material }> = [];
+    meshes.forEach((mesh, i) => {
+      const faceGeo = new THREE.BufferGeometry();
+      faceGeo.setAttribute("position", new THREE.BufferAttribute(mesh.positions, 3));
+      faceGeo.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
+      faceGeo.computeVertexNormals();
+      const faceMat = new THREE.MeshStandardMaterial({ color: partColors[i % partColors.length], roughness: 0.6, metalness: 0, side: THREE.DoubleSide, clippingPlanes: clips });
+      scene.add(new THREE.Mesh(faceGeo, faceMat));
+      made.push({ geo: faceGeo, mat: faceMat });
+      const segs: number[] = [];
+      for (const e of mesh.edges) for (let k = 0; k + 5 < e.points.length; k += 3) segs.push(...e.points.subarray(k, k + 6));
+      if (segs.length) {
+        const edgeGeo = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(new Float32Array(segs), 3));
+        const edgeMat = new THREE.LineBasicMaterial({ color: COLORS.edge, clippingPlanes: clips });
+        scene.add(new THREE.LineSegments(edgeGeo, edgeMat));
+        made.push({ geo: edgeGeo, mat: edgeMat });
+      }
+    });
+    const box = region ?? this.meshesBbox(meshes);
+    this.frameCamera(cam, box, view, Math.max(0.1, zoom));
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
+    offscreen.render(scene, cam);
+    const png = offscreen.domElement.toDataURL("image/png").split(",")[1];
+    for (const { geo, mat } of made) { geo.dispose(); mat.dispose(); }
+    scene.remove(cam);
+    this.camera.add(this.sun);
+    return png;
+  }
+
+  private meshesBbox(meshes: Mesh[]): [number, number, number, number, number, number] {
+    const out: [number, number, number, number, number, number] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (const mesh of meshes) {
+      const [x0, y0, z0, x1, y1, z1] = mesh.bbox;
+      out[0] = Math.min(out[0], x0); out[1] = Math.min(out[1], y0); out[2] = Math.min(out[2], z0);
+      out[3] = Math.max(out[3], x1); out[4] = Math.max(out[4], y1); out[5] = Math.max(out[5], z1);
+    }
+    return out;
+  }
+
+  private frameCamera(cam: THREE.PerspectiveCamera, box: [number, number, number, number, number, number], view: RenderView, zoom: number) {
+    const [x0, y0, z0, x1, y1, z1] = box;
+    const center = new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    const radius = Math.max(1, Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2);
+    const vfov = THREE.MathUtils.degToRad(cam.fov);
+    const hfov = 2 * Math.atan(Math.tan(vfov / 2) * cam.aspect);
+    const dist = (radius / Math.sin(Math.min(vfov, hfov) / 2)) * 1.05 / zoom;
+    const dirs: Record<Exclude<RenderView, "current">, [number, number, number]> = {
+      iso: [1, -1.2, 0.9], front: [0, -1, 0], back: [0, 1, 0], top: [0, 0, 1], bottom: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0],
+    };
+    if (view === "current") {
+      const dir = this.camera.position.clone().sub(this.controls.target).normalize();
+      cam.up.copy(this.camera.up);
+      cam.position.copy(center).add(dir.multiplyScalar(dist));
+    } else {
+      cam.up.set(0, 0, 1);
+      if (view === "top" || view === "bottom") cam.up.set(0, 1, 0);
+      cam.position.copy(center).add(new THREE.Vector3(...dirs[view]).normalize().multiplyScalar(dist));
+    }
+    cam.near = Math.max(0.001, dist / 100);
+    cam.far = Math.max(1, dist * 100);
+    cam.lookAt(center);
+  }
+
+  private clipPlane(section: RenderSection, box: [number, number, number, number, number, number]): THREE.Plane {
+    const [x0, y0, z0, x1, y1, z1] = box;
+    const offset = section.offset ?? 0;
+    if (section.plane === "XY") {
+      const z = (z0 + z1) / 2 + offset;
+      return new THREE.Plane(new THREE.Vector3(0, 0, -1), z);
+    }
+    if (section.plane === "XZ") {
+      const y = (y0 + y1) / 2 + offset;
+      return new THREE.Plane(new THREE.Vector3(0, -1, 0), y);
+    }
+    const x = (x0 + x1) / 2 + offset;
+    return new THREE.Plane(new THREE.Vector3(-1, 0, 0), x);
   }
 
   render() { this.renderer.render(this.scene, this.camera); }

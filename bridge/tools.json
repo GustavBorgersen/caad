@@ -130,13 +130,32 @@
   },
   {
     "name": "render",
-    "description": "A PNG image of the open part. 'current' is exactly what the user sees (including selection and highlights); the named views frame the whole part from that direction without moving the user's camera.",
+    "description": "A PNG image for visual checks. By default renders the open part; set `path` to render another part without changing what the user sees, or `snippet` to render a Shape (or list of Shapes) from code. Optional `section`, `region` and `zoom` help inspect internals and close-ups. The user's camera, open part and selection are unchanged.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "view": { "type": "string", "enum": ["current", "iso", "front", "back", "top", "bottom", "left", "right"] },
         "width": { "type": "integer", "description": "Pixels, default 800" },
-        "height": { "type": "integer", "description": "Pixels, default 600" }
+        "height": { "type": "integer", "description": "Pixels, default 600" },
+        "path": { "type": "string", "description": "Part to render (workspace-relative), without opening it in the user's view" },
+        "snippet": { "type": "string", "description": "Python code whose last expression is a Shape or list of Shapes to render offscreen" },
+        "zoom": { "type": "number", "description": "Framing zoom; 1 = fit (default), 2 = 2x closer" },
+        "region": {
+          "type": "array",
+          "description": "Bounding box to frame: [x0, y0, z0, x1, y1, z1] in model coordinates",
+          "items": { "type": "number" },
+          "minItems": 6,
+          "maxItems": 6
+        },
+        "section": {
+          "type": "object",
+          "description": "Clip by a principal plane through the framed box center plus optional offset",
+          "properties": {
+            "plane": { "type": "string", "enum": ["XY", "XZ", "YZ"] },
+            "offset": { "type": "number", "description": "Offset in mm along the section normal" }
+          },
+          "required": ["plane"]
+        }
       }
     }
   }
