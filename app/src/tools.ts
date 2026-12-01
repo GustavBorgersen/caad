@@ -2,7 +2,7 @@
 import { text, type ToolHandler, type ToolResult } from "./agent";
 import type { BuildResult, Feature, Kernel, SelectInfo } from "./kernel";
 import { projectOf, type Workspace, type WorkspaceIndex } from "./project";
-import type { Pick, Viewer } from "./viewer";
+import type { Pick, RenderOptions, Viewer } from "./viewer";
 import { VERSION, versionedUrl } from "./version";
 
 export interface App {
@@ -71,6 +71,20 @@ export function makeTools(app: App): Record<string, ToolHandler> {
     if (!app.path() || !app.result()) throw new Error("No part is open. Use open_part, or ask the user to pick one.");
   };
   let guide: string | null = null;
+  const projectFiles = async (path: string): Promise<Record<string, string> | null> => {
+    const ws = app.workspace();
+    if (!ws) return null;
+    const project = projectOf(app.index(), path);
+    if (!project) return null;
+    const files: Record<string, string> = {};
+    for (const f of app.index().projects.flatMap((p) => p.files)) {
+      if (!f.path.endsWith(".py") || (project.root && !f.path.startsWith(project.root + "/"))) continue;
+      try {
+        files[project.root ? f.path.slice(project.root.length + 1) : f.path] = await ws.read(f.path);
+      } catch { /* removed since scan */ }
+    }
+    return files;
+  };
 
   return {
     async get_status() {
@@ -220,9 +234,33 @@ export function makeTools(app: App): Record<string, ToolHandler> {
       return text(what ? `Highlighted ${what} in blue for the user.` : "The selector matched nothing in the shown part.", !what);
     },
 
-    async render({ view = "current", width = 800, height = 600 }: { view?: string; width?: number; height?: number }): Promise<ToolResult> {
+    async render(args: { view?: RenderOptions["view"]; width?: number; height?: number; path?: string; snippet?: string; section?: RenderOptions["section"]; region?: RenderOptions["region"]; zoom?: number }): Promise<ToolResult> {
       needPart();
+      const { view = "current", width = 800, height = 600, path, snippet, section, region, zoom } = args;
       const w = Math.min(Math.max(width, 64), 2000), h = Math.min(Math.max(height, 64), 2000);
+      if (path && snippet) throw new Error("Use either path or snippet, not both.");
+      const opts: RenderOptions = { view, width: w, height: h, section, region, zoom };
+      if (path) {
+        await needKernel();
+        const ws = needProject();
+        const src = await ws.read(path);
+        const r = await app.kernel.renderPart(src, path, undefined, (await projectFiles(path)) ?? {});
+        if (!r.ok || !r.mesh) throw new Error(`${path}: ${r.error?.message ?? "it did not build"}`);
+        return { content: [
+          { type: "image", data: app.viewer.renderMeshes([r.mesh], opts), mimeType: "image/png" },
+          { type: "text", text: `${path}, view: ${view} (offscreen, without changing the open part)` },
+        ] };
+      }
+      if (snippet) {
+        await needKernel();
+        const r = await app.kernel.renderSnippet(snippet);
+        if (!r.meshes.length) throw new Error("The snippet returned no non-empty shapes to render.");
+        const note = r.output ? `\nSnippet output:\n${r.output}` : "";
+        return { content: [
+          { type: "image", data: app.viewer.renderMeshes(r.meshes, opts), mimeType: "image/png" },
+          { type: "text", text: `${app.path()}, view: ${view} (offscreen snippet render of ${r.meshes.length} shape${r.meshes.length === 1 ? "" : "s"})${note}` },
+        ] };
+      }
       return { content: [
         { type: "image", data: app.viewer.renderImage(view, w, h), mimeType: "image/png" },
         { type: "text", text: `${app.path()}, view: ${view}${app.result()?.upto != null && app.result()!.upto! < (app.result()!.timeline?.features.length ?? 0) - 1 ? ` (rolled back to feature ${app.result()!.upto})` : ""}` },

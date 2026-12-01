@@ -82,6 +82,13 @@ async function run() {
     check(img && img.data.length > 1000, "render current: a PNG");
     r = await call("render", { view: "front", width: 600, height: 400 });
     check(image(r, "agent-render-front.png"), "render front view");
+    const before = await page.evaluate(() => window.caad.state.path);
+    r = await call("render", { path: "caad-examples/parts/pump_body.py", view: "iso" });
+    check(image(r, "agent-render-other-part.png"), "render another part offscreen");
+    const after = await page.evaluate(() => window.caad.state.path);
+    check(before === after, "render path does not switch the user's open part", { before, after });
+    r = await call("render", { snippet: "[part, Location((0, 0, 30)) * part]", section: { plane: "XZ" }, zoom: 1.5 });
+    check(image(r, "agent-render-snippet.png"), "render snippet shapes");
   });
 
   step("the user clicks a face; the agent asks what it is", async () => {
