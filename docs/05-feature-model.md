@@ -23,7 +23,7 @@ Today CAAD writes code (the sketcher inserts a sketch and an extrude) but can't 
 
 ## What a feature is
 
-As today: **each statement directly inside the part's `with BuildPart()` block is one feature.** New in this model:
+As today: **each statement directly inside the part's `with BuildPart()` block is one feature.** A file can hold several parts, each with its own block (and `with <part>:` to add to one later); their features form one timeline in file order, each knowing its part ([08](08-parts-and-mates.md)). New in this model:
 
 - A feature has a **kind** (sketch, extrude, fillet, …, call or code), **parameters** read from the code, and optionally a **name**.
 - **Sketches are named** (`with BuildSketch(...) as sk1:`) and created with `mode=Mode.PRIVATE`, so they add nothing by themselves. Operations refer to them by name. Verified in the page's build123d: private sketches add no material and leave nothing pending, `extrude(sk1.sketch, …)` works on planes and faces (along the face normal), one sketch can feed several features, and the bracket example built this way is identical to the current form (same volume and faces).

@@ -9,3 +9,4 @@ import "./kernel/sketch-edit.mjs";
 import "./kernel/guide.mjs";
 import "./kernel/params.mjs";
 import "./kernel/render.mjs";
+import "./kernel/parts.mjs";

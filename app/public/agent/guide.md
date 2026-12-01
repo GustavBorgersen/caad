@@ -13,7 +13,7 @@ How to work:
 
 ## Part files
 
-One part per file. Parameters first, then one `BuildPart` block. Every statement directly inside the block is one feature in the user's timeline.
+A part file is a *design*: parameters first, then one `with BuildPart() as <name>:` block per part. Every statement directly inside a part's block is one feature in the user's timeline. Most files have one part:
 
 ```python
 from build123d import *
@@ -32,7 +32,37 @@ with BuildPart() as plate:
     fillet(plate.edges().filter_by(Axis.Z), radius=4)
 ```
 
-- Name the builder after the part (`plate`, `bracket`); selectors refer to it (`plate.edges()`).
+- Name the builder after the part (`plate`, `bracket`): its name is the part's name everywhere, and selectors start from it (`plate.edges()`).
+
+**Several parts in one design**: parts that belong together, like a box and its lid, can share a file. Each has its own block; `with <part>:` adds features to an earlier part later in the file. The timeline runs in file order, so features of different parts can interleave; each part gets its own colour in the view, and `get_timeline` shows each feature's part.
+
+```python
+from build123d import *
+
+width = 60
+depth = 40
+height = 25
+wall = 2
+
+with BuildPart() as box:
+    Box(width, depth, height, align=(Align.CENTER, Align.CENTER, Align.MIN))
+
+    offset(amount=-wall, openings=box.faces().sort_by(Axis.Z)[-1])   # open at the top
+
+with BuildPart() as lid:
+    with BuildSketch(box.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:   # drawn on the box's rim
+        Rectangle(width, depth)
+
+    extrude(sk1.sketch, amount=wall)
+
+with box:                                             # back to the box: a hole in its floor
+    Cylinder(4, wall, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
+```
+
+- Draw a part where it's used, on the part it sits on: the lid closed on the box, not turned over for printing (how it lies on the print bed isn't part of the design).
+- A new feature joins the part of the feature before it. Use `with <part>:` to add to another part.
+- Selectors name their part: `lid.faces()` are the lid's faces only, wherever the lid's features are in the file.
+- In a snippet each part's builder is there by its name (`box.part`, `lid.part`), and `part` is all of them together.
 - Files live in **projects**: folders with a `pyproject.toml` (`[tool.caad]`). Parts go in `<project>/parts/`. Parameters shared by several parts go in a module of the project, e.g. `<project>/params.py` with `wall = 3`, and parts import them: `from params import wall` — the project's folder is the import root. `list_parts` shows the layout.
 - Separate features with a blank line, as CAAD does when it adds one: each feature is its own paragraph, like a row in the timeline.
 - Keep one feature per statement, directly inside the block: a sketch block, an extrude, a fillet, a `Locations` block with holes. A `with BuildSketch()` / `with Locations()` block counts as one feature together with what is inside it. Don't hide features in functions or loops unless the user asks.
@@ -70,7 +100,7 @@ The baseline for every part you make or change.
 | :-- | :-- |
 | Walls | 2 mm for boxes and enclosures; never under 1.2 mm (3 lines). Smallest feature 0.8 mm |
 | Overhangs | Up to 45° from vertical print without support; bridges up to about 10 mm. Round holes in vertical walls up to about 8 mm are fine; bigger ones as a teardrop or with a flat top |
-| Orientation | The largest flat face on the bed. Model the part as it's used and say which face goes down, or model it as printed and say so in the file's docstring |
+| Orientation | The largest flat face on the bed. Model parts as they're used (a lid closed on its box), and say which face goes down; the slicer turns it over |
 | Bed edges | A 0.4–0.6 mm chamfer against elephant's foot, not a fillet (a fillet on the bed overhangs) |
 | Fits (gap per side) | Press 0.1 mm, snug or friction 0.2 mm, sliding 0.3 mm, loose 0.4–0.5 mm. Small holes print about 0.1–0.2 mm undersize |
 | Snap fits | A round-profile ridge pushing 0.2–0.4 mm past its partner, on the most flexible spot (the middle of a long wall), with a slightly bigger groove to click into |
@@ -331,7 +361,7 @@ part.bounding_box().size                         # the open part's size
 | :-- | :-- |
 | `view` | `current` (the user's camera; with nothing else it shows exactly what the user sees, selection and highlights included), `iso`, `front`, `back`, `top`, `bottom`, `left`, `right` |
 | `path` | Another part file, by its workspace path, without opening it |
-| `snippet` | Code whose last expression is a shape or a list of shapes, e.g. `[part, Location((0, 0, 44), (180, 0, 0)) * load_part("box/parts/lid.py")]`. Each shape gets its own colour, in order: grey, blue, violet, teal, amber |
+| `snippet` | Code whose last expression is a shape or a list of shapes, e.g. `[part, Location((0, 0, 44), (180, 0, 0)) * load_part("box/parts/lid.py")]`. Each shape gets its own colour, in order: grey, sand, sage, rose, mist |
 | `section` | `{"plane": "XY" \| "XZ" \| "YZ", "offset": mm}`: cuts through the middle of what's framed (plus the offset) and keeps the half whose cut faces the camera. Cut faces are a flat fill in a contrasting shade (dark in the light theme, light in the dark one). For walls, grooves, ridges, fits |
 | `region` | `[x0, y0, z0, x1, y1, z1]`: frames that box, for small details |
 | `zoom` | `2` = twice as close as fitting everything |
@@ -341,7 +371,7 @@ Render after every change to the shape, from a view where the change is visible:
 
 ## Several parts: fit and clearance
 
-Parts that fit together (a box and its lid, a shaft and its bearing) are separate part files. Check them together in a snippet: `load_part(path)` builds a part file of the workspace (a workspace path, as `list_parts` shows it, written as a plain string) with its own project's shared code, and returns its shape. Place copies with `Location((x, y, z), (rx, ry, rz)) * shape` (mm, then degrees about X, Y and Z); the original stays where it was modelled.
+Parts that fit together (a box and its lid, a shaft and its bearing) are in one design or in separate files. In one design, check them directly: `(box.part & lid.part).volume`, `box.part.distance_to(lid.part)`. For parts in other files, use `load_part` in a snippet: `load_part(path)` builds a part file of the workspace (a workspace path, as `list_parts` shows it, written as a plain string) with its own project's shared code, and returns its shape. Place copies with `Location((x, y, z), (rx, ry, rz)) * shape` (mm, then degrees about X, Y and Z); the original stays where it was modelled.
 
 ```python snippet
 bracket = load_part("caad-examples/parts/bracket.py")

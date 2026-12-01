@@ -130,7 +130,7 @@
   },
   {
     "name": "render",
-    "description": "A PNG image for visual checks. By default the open part as the user sees it; `path` renders another part file, `snippet` the shape or list of shapes its last expression gives (load_part works there; each shape in its own colour: grey, blue, violet, teal, amber). `section` cuts through the middle of what's framed and keeps the half whose cut faces the camera (cut faces as a flat contrasting fill); `region` and `zoom` frame close-ups. The user's camera, open part and selection never change.",
+    "description": "A PNG image for visual checks. By default the open part as the user sees it; `path` renders another part file, `snippet` the shape or list of shapes its last expression gives (load_part works there; each shape in its own colour: grey, sand, sage, rose, mist). `section` cuts through the middle of what's framed and keeps the half whose cut faces the camera (cut faces as a flat contrasting fill); `region` and `zoom` frame close-ups. The user's camera, open part and selection never change.",
     "inputSchema": {
       "type": "object",
       "properties": {

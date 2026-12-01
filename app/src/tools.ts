@@ -37,16 +37,20 @@ export function describeBuild(path: string, r: BuildResult | null): string {
   const s = r.summary;
   if (s) {
     const [x0, y0, z0, x1, y1, z1] = s.bbox;
-    lines.push(`${s.type}: ${s.volume != null ? `volume ${fmt(s.volume)} mm³, ` : ""}${s.faces} faces, ${s.edges} edges; ` +
+    const parts = r.mesh?.parts ?? [];
+    const what = parts.length > 1 ? `${parts.length} parts (${parts.map((p) => p.name).join(", ")})` : s.type;
+    lines.push(`${what}: ${s.volume != null ? `volume ${fmt(s.volume)} mm³, ` : ""}${s.faces} faces, ${s.edges} edges; ` +
       `size ${fmt(x1 - x0)} × ${fmt(y1 - y0)} × ${fmt(z1 - z0)} mm (X ${fmt(x0)}…${fmt(x1)}, Y ${fmt(y0)}…${fmt(y1)}, Z ${fmt(z0)}…${fmt(z1)})`);
   }
   const feats = r.timeline?.features ?? [];
   if (feats.length) {
-    lines.push(`Timeline${r.timeline?.part ? ` of '${r.timeline.part}'` : ""}:`);
+    const many = (r.timeline?.parts.length ?? 0) > 1;
+    lines.push(many ? `Timeline of the parts ${r.timeline!.parts.map((p) => `'${p.name}'`).join(", ")} (each feature's part in brackets):`
+      : `Timeline${r.timeline?.part ? ` of '${r.timeline.part}'` : ""}:`);
     for (const f of feats) {
       const notes = [f.name && `as ${f.name}`, f.refs.length && `uses ${f.refs.join(", ")}`,
         f.pending?.length && `uses pending sketch ${f.pending.join(", ")}`, f.sketch && sketchStatus(f.sketch)].filter(Boolean).join("; ");
-      lines.push(`  ${f.index}  L${f.line}${f.end > f.line ? `-${f.end}` : ""}  ${f.status.padEnd(11)} ${f.kind.padEnd(9)} ${f.label}${notes ? `  (${notes})` : ""}`);
+      lines.push(`  ${f.index}  L${f.line}${f.end > f.line ? `-${f.end}` : ""}  ${f.status.padEnd(11)} ${f.kind.padEnd(9)} ${many ? `[${f.part}] ` : ""}${f.label}${notes ? `  (${notes})` : ""}`);
     }
   }
   return lines.join("\n");
@@ -273,7 +277,7 @@ export function makeTools(app: App): Record<string, ToolHandler> {
         const code = snippet ?? "part";
         const r = await app.kernel.renderSnippet(code, await snippetParts(code), section, region);
         if (!r.meshes.length) throw new Error(section ? "Nothing is left on the kept side of the section: change its offset." : "The snippet returned no non-empty shapes to render.");
-        const label = snippet ? `snippet: ${r.meshes.length} shape${r.meshes.length === 1 ? "" : "s"}${r.meshes.length > 1 ? ", each in its own colour, in order: grey, blue, violet, teal, amber" : ""}` : app.path()!;
+        const label = snippet ? `snippet: ${r.meshes.length} shape${r.meshes.length === 1 ? "" : "s"}${r.meshes.length > 1 ? ", each in its own colour, in order: grey, sand, sage, rose, mist" : ""}` : app.path()!;
         return shot(app.viewer.renderMeshes(r.meshes, opts), label, (r.output ? `\nSnippet output:\n${r.output}` : ""));
       }
       needPart();

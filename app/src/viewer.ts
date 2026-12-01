@@ -35,6 +35,8 @@ const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THR
 function palette() {
   return {
     face: mix(token("--part-hi"), token("--part-lo"), 0.12),
+    // A design's parts, in order: the first in the part colour, the others in muted tints (docs/08, docs/10).
+    parts: ["--part-hi", "--part-2", "--part-3", "--part-4", "--part-5"].map((t) => mix(token(t), token("--part-lo"), 0.12)),
     faceHover: new THREE.Color(token("--hov-hi")),
     faceSelected: new THREE.Color(token("--sel-hi")),
     facePreview: new THREE.Color(token("--pre-hi")),
@@ -68,6 +70,7 @@ export class Viewer {
   private data: Mesh | null = null;
   private faceOfTriangle = new Uint32Array(0);
   private faceVertices: [number, number][] = []; // [first vertex, last vertex] per face
+  private facePart = new Uint8Array(0); // each face's part, in the order of mesh.parts
   private edgeOfSegment = new Uint32Array(0);
   private edgeVertices: [number, number][] = [];
   // Wide lines for highlighted (agent), hovered and selected edges: one object and material per colour, as
@@ -141,6 +144,8 @@ export class Viewer {
       this.faceOfTriangle.fill(f, start / 3, (start + count) / 3);
       return [lo, hi];
     });
+    this.facePart = new Uint8Array(mesh.faces.length);
+    (mesh.parts ?? []).forEach((p, i) => this.facePart.fill(i, p.faces[0], p.faces[0] + p.faces[1]));
     this.faces = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: 0.6, metalness: 0, side: THREE.DoubleSide,
       polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, // edges draw on top of faces
@@ -514,8 +519,8 @@ export class Viewer {
     cam.clear();
     cam.add(sun);
     scene.add(hemi, cam);
-    // Each shape its own colour: grey, blue, violet, teal, amber (the agent is told this order).
-    const partColors = [COLORS.face, ...["--accent", "--agent", "--pre-lo", "--plane"].map((t) => mix(token("--part-hi"), token(t), 0.35))];
+    // Each shape its own colour, as a design's parts: grey, sand, sage, rose, mist (the agent is told this order).
+    const partColors = COLORS.parts;
     const made: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material }> = [];
     meshes.forEach((mesh, i) => {
       const faceGeo = new THREE.BufferGeometry();
@@ -832,7 +837,8 @@ export class Viewer {
     const paint = (attr: THREE.BufferAttribute, [lo, hi]: [number, number], c: THREE.Color) => {
       for (let v = lo; v <= hi; v++) attr.setXYZ(v, c.r, c.g, c.b);
     };
-    this.faceVertices.forEach((r, f) => paint(fc, r, this.faded ? COLORS.faceFaded : this.fresh.has(f) ? COLORS.facePreview : COLORS.face));
+    const parts = COLORS.parts;
+    this.faceVertices.forEach((r, f) => paint(fc, r, this.faded ? COLORS.faceFaded : this.fresh.has(f) ? COLORS.facePreview : parts[this.facePart[f] % parts.length]));
     this.edgeVertices.forEach((r) => paint(ec, r, this.faded ? COLORS.edgeFaded : COLORS.edge));
     const mark = (p: Pick, face: THREE.Color, edge: THREE.Color) =>
       p.kind === "face" ? paint(fc, this.faceVertices[p.index], face) : p.kind === "edge" ? paint(ec, this.edgeVertices[p.index], edge) : undefined;

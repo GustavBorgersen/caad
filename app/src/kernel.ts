@@ -11,6 +11,8 @@ export type Mesh = {
   face_types: string[];
   edges: { points: Float32Array; type: string }[];
   bbox: number[];
+  /** Each part's name and its [first, count] of faces and edges: parts' faces and edges are numbered part after part (docs/08). */
+  parts?: { name: string | null; faces: [number, number]; edges: [number, number] }[];
   /** Faces on a section's cut (offscreen renders only), drawn in their own shade. */
   cut?: number[];
 };
@@ -22,6 +24,7 @@ export type Feature = {
   tier: "type" | "call" | "code";
   name: string | null; // `with BuildSketch() as name`
   refs: string[]; // names of earlier features it uses
+  part: string | null; // the part whose block holds it (docs/08)
   implicit?: boolean; // a sketch that adds its faces to the pending ones
   constrained?: boolean; // a constrained sketch (opens in the sketch editor; plain ones are converted first)
   points?: number; // a constrained sketch's drawn points: where points(sketch) puts holes
@@ -109,7 +112,7 @@ export type PlaneOutline = { name: string; index: number; corners: number[] };
 
 export type BuildResult = {
   ok: boolean;
-  timeline: { part: string | null; block_line: number | null; features: Feature[] } | null;
+  timeline: { part: string | null; parts: { name: string | null; line: number }[]; block_line: number | null; features: Feature[] } | null;
   upto: number | null;
   error: { feature: number | null; line: number | null; message: string } | null;
   mesh: Mesh | null;
@@ -135,7 +138,7 @@ export type Region = [number, number, number, number, number, number];
 export type SnippetParts = Record<string, { src: string; files: Record<string, string> }>;
 export type RenderPartResult = {
   ok: boolean;
-  timeline: { part: string | null; block_line: number | null; features: Feature[] } | null;
+  timeline: { part: string | null; parts: { name: string | null; line: number }[]; block_line: number | null; features: Feature[] } | null;
   upto: number | null;
   error: { feature: number | null; line: number | null; message: string } | null;
   meshes: Mesh[];

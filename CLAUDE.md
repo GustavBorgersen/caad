@@ -38,7 +38,7 @@ npm run test:bridge               # bridge protocol test
 ## Conventions
 
 - **Code is the source of truth.** Everything the GUI does must end up as readable build123d in the part file; never store model state elsewhere.
-- **Part files**: parameters at the top, one `with BuildPart() as <name>:` block; each statement in the block is one timeline feature.
+- **Part files** (designs, docs/08): parameters at the top, then one `with BuildPart() as <name>:` block per part (`with <name>:` adds to it later); each statement directly in a part block is one timeline feature, in file order. Kernel code finds them with `_part_blocks` / `_feature_nodes`, never by assuming one block.
 - **Projects** (docs/07): the folder you open is a workspace; projects are folders with a `pyproject.toml` that has `[tool.caad]`; parts in `<project>/parts/`, the project's folder is the import root (shared code like `params.py`).
 - **The page is the agent's toolbox**: new agent abilities are page-side tool handlers (`app/src/tools.ts`) plus an entry in `bridge/tools.json`. The bridge only relays.
 - **Agent guidance goes in `app/public/agent/guide.md`** (served by the page, always current), not in `bridge/instructions.md`: that is built into the bridge users install and rarely update, so it stays short and stable. The agent must be able to learn everything about working in CAAD through MCP: a new tool or option gets its section or line in the guide, and its description in `bridge/tools.json`.

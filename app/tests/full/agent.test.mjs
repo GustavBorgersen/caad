@@ -128,4 +128,12 @@ async function run() {
     r = await call("open_part", { path: "caad-examples/parts/bracket.py", rollback: 1 });
     check(r.text.includes("rolled-back"), "open_part with rollback", r.text);
   });
+
+  step("a design with several parts: the build result names them and each feature's part", async () => {
+    const code = "from build123d import *\n\nwith BuildPart() as box:\n    Box(40, 30, 20)\n\nwith BuildPart() as lid:\n    with BuildSketch(box.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:\n        Rectangle(40, 30)\n\n    extrude(sk1.sketch, amount=2)\n";
+    let r = await call("write_part", { path: "caad-examples/parts/box.py", code });
+    check(r.text.includes("built OK") && r.text.includes("2 parts (box, lid)") && r.text.includes("Timeline of the parts 'box', 'lid'") && /extrude\s+\[lid\] Extrude sk1/.test(r.text), "parts in the build result", r.text);
+    r = await call("run_snippet", { code: "round((box.part & lid.part).volume, 3), round(box.part.distance_to(lid.part), 3)" });
+    check(/\((0|0\.0), 0\.0\)/.test(r.text), "the guide's in-design fit check: no overlap, touching", r.text);
+  });
 }
