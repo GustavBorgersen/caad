@@ -95,7 +95,8 @@ Face colours come in pairs: `-hi` is the colour fully lit, `-lo` the colour in s
 
 | Token | Light | Dark | For |
 | :-- | :-- | :-- | :-- |
-| `--part-hi` / `--part-lo` | `#e6e9ee` / `#56606c` | `#b6bdc7` / `#343b45` | The part |
+| `--part-hi` / `--part-lo` | `#e6e9ee` / `#56606c` | `#b6bdc7` / `#343b45` | The part (the first part of a design) |
+| `--part-2` … `--part-5` | `#e3d6b6` `#c6d8bf` `#e6c9ce` `#cbd2df` | `#b3a684` `#93a78c` `#b4959b` `#9aa3b4` | A design's other parts, in order: sand, sage, rose, mist (muted, so no part looks like a state); shaded with `--part-lo`. The agent's renders of several shapes use the same order |
 | `--edge` | `#2a3039` | `#0b0d10` | B-rep edges |
 | `--sel-hi` / `--sel-lo` | `#a9cbff` / `#1d4ed8` | `#8fb8ff` / `#1e40af` | Selected faces; selected edges are drawn wide in `--accent` |
 | `--hov-hi` / `--hov-lo` | `#dbe8ff` / `#3b6fd8` | `#4a6fb3` / `#1c335f` | Hovered faces and edges, and a hovered feature's result |

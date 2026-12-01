@@ -1,0 +1,157 @@
+// Several parts in one file (docs/08, phase 2 step 1): part blocks and `with <part>:`, every feature's part,
+// rollback across blocks, one mesh with each part's faces and edges, selection by part, and the feature tools
+// (insert, delete, rename, dialogs, holes, sketches, export) in any block.
+import { describe, test } from "node:test";
+import { call, check, near } from "./env.mjs";
+
+const design = `from build123d import *
+from caad import Constrained, points
+
+width = 60
+depth = 40
+height = 25
+wall = 2
+
+with BuildPart() as box:
+    Box(width, depth, height, align=(Align.CENTER, Align.CENTER, Align.MIN))
+
+    offset(amount=-wall, openings=box.faces().sort_by(Axis.Z)[-1])
+
+with BuildPart() as lid:
+    with BuildSketch(box.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:
+        with Constrained() as c:
+            r = c.rectangle((-30, -20), (30, 20))
+            c.coincident(r.center, c.origin)
+            c.hdistance(r.corners[0], r.corners[1], width)
+            c.vdistance(r.corners[1], r.corners[2], depth)
+            p1 = c.point(20, 0)
+
+    extrude(sk1.sketch, amount=wall)
+
+    with Locations(*points(sk1)):
+        Hole(radius=2)
+
+with box:
+    Cylinder(4, wall, align=(Align.CENTER, Align.CENTER, Align.MIN), mode=Mode.SUBTRACT)
+`;
+const height = 25, wall = 2;
+const BOX = 60 * 40 * 25 - 56 * 36 * 23, LID = 60 * 40 * 2 - Math.PI * 4 * 2, FLOOR_HOLE = Math.PI * 16 * 2;
+const run = (src, upto) => call("run", src, "design.py", upto);
+const parts = (r) => (r.mesh?.parts ?? []).map((p) => p.name);
+
+describe("several parts: the timeline", () => {
+  test("part blocks and `with <part>:` in file order; each feature knows its part", () => {
+    const t = call("analyze", design);
+    check(t.part === "box" && t.parts.map((p) => p.name).join() === "box,lid", "the parts, in order", t.parts);
+    check(t.features.map((f) => f.part).join() === "box,box,lid,lid,lid,box", "each feature's part, the box again at the end", t.features.map((f) => f.part));
+    check(t.features.map((f) => f.kind).join() === "box,offset,sketch,extrude,hole,cylinder", "the features", t.features.map((f) => f.kind));
+    check(t.features[3].refs.includes("sk1") && t.features[4].refs.includes("sk1"), "references across lines still found");
+  });
+
+  test("other top-level `with` blocks aren't parts; one part behaves as before", () => {
+    const t = call("analyze", "from build123d import *\n\nwith BuildPart() as a:\n    Box(1, 1, 1)\n\nwith Locations((0, 0, 0)):\n    pass\n");
+    check(t.parts.length === 1 && t.features.length === 1 && t.features[0].part === "a", "a Locations block at top level is not a part", t);
+    const none = call("analyze", "x = 1\n");
+    check(none.parts.length === 0 && none.features[0].label === "Custom code", "a file without a part is custom code", none);
+  });
+
+  test("pending sketches belong to their part's builder", () => {
+    const src = "from build123d import *\n\nwith BuildPart() as a:\n    with BuildSketch():\n        Rectangle(10, 10)\n\nwith BuildPart() as b:\n    with BuildSketch():\n        Circle(3)\n\n    extrude(amount=2)\n";
+    const f = call("analyze", src).features;
+    check(f[2].pending.length === 1 && f[2].pending[0] === "sketch 1", "b's extrude takes b's sketch only", f[2].pending);
+  });
+});
+
+describe("several parts: building", () => {
+  test("one mesh, each part's faces and edges in a row; volumes add up", () => {
+    const r = run(design);
+    check(r.ok, "builds", r.error);
+    check(parts(r).join() === "box,lid", "both parts", parts(r));
+    const [b, l] = r.mesh.parts;
+    check(b.faces[0] === 0 && l.faces[0] === b.faces[1] && l.faces[0] + l.faces[1] === r.mesh.faces.length, "faces part after part", r.mesh.parts);
+    check(l.edges[0] === b.edges[1] && l.edges[0] + l.edges[1] === r.mesh.edges.length, "edges part after part");
+    check(near(r.summary.volume, BOX - FLOOR_HOLE + LID, 0.01), "the volume is both parts'", r.summary.volume);
+  });
+
+  test("rolling back: later parts don't exist yet, earlier ones are whole", () => {
+    check(parts(run(design, 1)).join() === "box" && near(run(design, 1).summary.volume, BOX, 0.01), "at the offset: only the box");
+    check(parts(run(design, 2)).join() === "box", "at the lid's sketch: the lid has no solid yet");
+    const atLid = run(design, 4);
+    check(parts(atLid).join() === "box,lid" && near(atLid.summary.volume, BOX + LID, 0.01), "at the hole: the box without its floor hole, the lid", atLid.summary.volume);
+    check(atLid.timeline.features[5].status === "rolled-back", "the box's last feature is rolled back");
+  });
+
+  test("an error in one part: the parts as they were, later features skipped", () => {
+    const bad = design.replace("extrude(sk1.sketch, amount=wall)", "extrude(sk1.sketch, amount=wall)\n\n    fillet(lid.edges(), radius=50)");
+    const r = run(bad);
+    check(!r.ok && r.error.feature === 4 && r.timeline.features[4].part === "lid", "the error is at the lid's fillet", r.error);
+    check(r.timeline.features.slice(5).every((f) => f.status === "skipped") && parts(r).join() === "box,lid", "later features skipped, both parts shown", parts(r));
+  });
+});
+
+describe("several parts: selection", () => {
+  test("selectors start from the part's builder; indices run part after part", () => {
+    const r = run(design);
+    const lidTop = call("resolve", "face", "lid.faces().sort_by(Axis.Z)[-1]");
+    check(lidTop.length === 1 && lidTop[0] >= r.mesh.parts[1].faces[0], "a lid face's index is after the box's faces", lidTop);
+    const s = call("select", "face", lidTop);
+    check(s.items[0].part === "lid" && s.selectors[0].expr.startsWith("lid.faces()"), "selected: the lid's, with a lid selector", s);
+    const boxBottom = call("resolve", "face", "box.faces().sort_by(Axis.Z)[0]");
+    check(call("select", "face", boxBottom).selectors[0].expr.startsWith("box.faces()"), "and a box face, a box selector");
+    const both = call("select", "face", [boxBottom[0], lidTop[0]]);
+    check(/^\[box\.faces\(\).*, lid\.faces\(\).*\]$/.test(both.selectors[0].expr), "faces of both parts: a list of each one's selector", both.selectors);
+    check(near(call("measure", [{ kind: "face", index: boxBottom[0] }, { kind: "face", index: lidTop[0] }]).distance, height + wall), "measured across parts");
+    const h = call("highlight_indices", "lid.edges()");
+    check(h.edges.length === r.mesh.parts[1].edges[1] && h.edges[0] === r.mesh.parts[1].edges[0], "highlight: the lid's edges", h.edges.length);
+  });
+});
+
+describe("several parts: editing features in any block", () => {
+  test("a new feature joins the part of the feature before it", () => {
+    const afterLid = call("insert_feature", design, 4, "fillet", { objects: "lid.edges().group_by(Axis.Z)[-1]", radius: "0.5" });
+    check(afterLid.index === 5 && /Hole\(radius=2\)\n\n    fillet\(lid\.edges\(\)\.group_by\(Axis\.Z\)\[-1\], radius=0\.5\)\n\nwith box:/.test(afterLid.src), "after the hole: in the lid's block, its own paragraph", afterLid.src.slice(-200));
+    check(call("analyze", afterLid.src).features[5].part === "lid" && run(afterLid.src).ok, "it's the lid's and builds");
+    const atEnd = call("insert_feature", design, null, "fillet", { objects: "box.edges().group_by(Axis.Z)[0]", radius: "1" });
+    check(atEnd.index === 6 && atEnd.src.endsWith("mode=Mode.SUBTRACT)\n\n    fillet(box.edges().group_by(Axis.Z)[0], radius=1)\n"), "at the end: in the last block (the box again)", atEnd.src.slice(-120));
+    const first = call("insert_feature", design, -1, "sketch", { plane: "Plane.XY", body: ["Circle(1)"] });
+    check(first.index === 0 && /with BuildPart\(\) as box:\n    with BuildSketch\(Plane\.XY, mode=Mode\.PRIVATE\) as sk2:/.test(first.src)
+      && call("analyze", first.src).features[0].part === "box", "first: at the top of the first part", first.src.slice(80, 260));
+  });
+
+  test("dialogs read and patch a feature in the lid's block", () => {
+    const rf = call("read_feature", design, 3);
+    check(rf.kind === "extrude" && rf.fields.find((f) => f.name === "amount").expr === "wall", "the lid's extrude reads", rf.fields.map((f) => f.name));
+    const out = call("patch_feature", design, 3, "extrude", { amount: "3" });
+    check(out.includes("    extrude(sk1.sketch, amount=3)\n") && run(out).ok, "and patches", out.slice(0, 0));
+  });
+
+  test("a hole started from the far side of its own part", () => {
+    const out = call("patch_feature", design, 4, "hole", { far: "True" });
+    check(out.includes("with Locations(*points(sk1, far=lid)):"), "far=lid, the hole's part, not the first part", out.split("\n").find((l) => l.includes("Locations")));
+  });
+
+  test("delete and rename in a later block", () => {
+    const del = call("delete_feature", design, 5);
+    check(del.endsWith("with box:\n    pass\n") && run(del).ok, "deleting the only feature of `with box:` leaves a pass", del.slice(-40));
+    const ren = call("rename_feature", design, 2, "rim");
+    check(ren.includes("as rim:") && ren.includes("extrude(rim.sketch") && ren.includes("points(rim)") && run(ren).ok, "renaming the lid's sketch renames its uses");
+  });
+
+  test("the sketch editor opens the lid's sketch on the box's rim", () => {
+    run(design);
+    const m = call("sketch_open", design, 2);
+    check(!m.error && m.name === "sk1" && m.dof === 2, "opens: the rectangle fully constrained, the hole's point free (2)", { error: m.error, dof: m.dof });
+    const plane = call("sketch_plane", "box.faces().sort_by(Axis.Z)[-1]");
+    check(near(plane.origin[2], height), "on the rim, at the box's height", plane.origin);
+  });
+});
+
+describe("several parts: export and renders", () => {
+  test("export writes every part; render_part shows each part", () => {
+    run(design);
+    const step = call("export_part", design, "design.py", "step");
+    check(step.data.length > 1000 && near(step.summary.volume, BOX - FLOOR_HOLE + LID, 0.01), "the STEP has both parts", step.summary);
+    const r = call("render_part", design, "design.py", undefined, {});
+    check(r.meshes.length === 2, "one mesh per part, each in its own colour", r.meshes.length);
+  });
+});

@@ -67,7 +67,7 @@ It ships as small steps, each a complete pull request into `main` with the agent
 | Step | What |
 | :-- | :-- |
 | **0 — The plan** | The steps below, written into doc 08 |
-| **1 — Several parts in the kernel and the view** | A *design*: one `with BuildPart() as <name>:` block per part, `with <part>:` to add to it later; every feature knows its part; one mesh and colour per part; selection, rollback, dialogs, rename and sketches in any block; parts in `get_timeline` |
+| **1 — Several parts in the kernel and the view** | **Done 2026-12-01:** a *design*: one `with BuildPart() as <name>:` block per part, `with <part>:` to add to it later; every feature knows its part; one mesh and colour per part; selection, rollback, dialogs, rename and sketches in any block; parts in `get_timeline` |
 | **2 — Parts in the Timeline tab** | The parts list (name, colour, show/hide), part stripes on feature rows, renaming a part (<kbd>F2</kbd>) |
 | **3 — Making parts in the GUI** | *New part* (named) or add to a part in Extrude and Revolve |
 | **4 — Designs folder and new examples** | `parts/` → `designs/`, parts under their design in the Files tree, the examples rewritten (the box and lid as one design) |
@@ -106,7 +106,7 @@ A print job is its own file in the project's `print/` folder, opened in a slice 
 | 05 | [Feature model and code round-trip](05-feature-model.md) | Built |
 | 06 | [Sketches and constraints](06-sketches.md) | 06a–06d built |
 | 07 | [Project structure](07-project-structure.md) | Built |
-| 08 | [Parts and mates](08-parts-and-mates.md) | Agreed; build order in steps (2026-12-01); not built |
+| 08 | [Parts and mates](08-parts-and-mates.md) | Agreed; build order in steps (2026-12-01); step 1 built |
 | 09 | [Design goals, layout and workflow](09-design-and-workflow.md) | Agreed |
 | 10 | [Visual system](10-visual-system.md) | Agreed (direction A); built in 1.5e and 1.5f |
 | 11 | [Slicing](11-slicing.md) | Stub; details before phase 4 |

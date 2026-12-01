@@ -43,12 +43,41 @@ def _is_buildpart(item):
 
 
 def _find_part_block(tree):
+    """The file's first part block and its part's name."""
+    blocks = _part_blocks(tree)
+    return (blocks[0][0], blocks[0][1]) if blocks else (None, None)
+
+
+def _part_blocks(tree):
+    """The file's part blocks in order (docs/08): (with statement, part name, new). A part starts with a top-level
+    `with BuildPart() as box:` (new) and is added to later by `with box:`, which re-enters its builder."""
+    out, names = [], set()
     for node in tree.body:
-        if isinstance(node, ast.With) and any(_is_buildpart(i) for i in node.items):
-            item = next(i for i in node.items if _is_buildpart(i))
+        if not isinstance(node, ast.With):
+            continue
+        item = next((i for i in node.items if _is_buildpart(i)), None)
+        if item is not None:
             name = item.optional_vars.id if isinstance(item.optional_vars, ast.Name) else None
-            return node, name
-    return None, None
+            out.append((node, name, True))
+            names.add(name)
+        elif (len(node.items) == 1 and node.items[0].optional_vars is None
+              and isinstance(node.items[0].context_expr, ast.Name) and node.items[0].context_expr.id in names):
+            out.append((node, node.items[0].context_expr.id, False))
+    return out
+
+
+def _feature_nodes(tree):
+    """Every feature in file order: (statement, its part block, the part's name). Features of different parts can
+    interleave (`with box:` after the lid's block); their index is their place in this list."""
+    return [(s, block, name) for block, name, _ in _part_blocks(tree) for s in block.body]
+
+
+def _part_of(src, line):
+    """The name of the part whose block holds `line`, or the first part's."""
+    for block, name, _ in _part_blocks(ast.parse(src)):
+        if block.lineno <= line <= block.end_lineno:
+            return name
+    return _find_part_block(ast.parse(src))[1]
 
 
 def _label(stmt, src):
@@ -83,16 +112,18 @@ def _kind(stmt):
 def analyze(src, filename="part.py"):
     """Timeline of a part file: features with line ranges, kind, tier, name and references."""
     tree = ast.parse(src, filename)
-    block, name = _find_part_block(tree)
-    if block is None:
+    blocks = _part_blocks(tree)
+    if not blocks:
         last = max((n.end_lineno for n in tree.body), default=1)
-        return {"part": None, "block_line": None,
+        return {"part": None, "parts": [], "block_line": None,
                 "features": [{"index": 0, "line": 1, "end": last, "label": "Custom code", "kind": "code",
-                              "tier": "code", "name": None, "refs": []}]}
-    feats, names, pending, planes = [], set(), [], set()
-    for i, s in enumerate(block.body):
+                              "tier": "code", "name": None, "refs": [], "part": None}]}
+    parts = [{"name": name, "line": block.lineno} for block, name, new in blocks if new]
+    feats, names, pendings, planes = [], set(), {}, set()
+    for i, (s, _, part) in enumerate(_feature_nodes(tree)):
+        pending = pendings.setdefault(part, [])  # pending sketches belong to their part's builder
         f = {"index": i, "line": s.lineno, "end": s.end_lineno, "label": _label(s, src), "kind": _kind(s),
-             "tier": "code", "name": None,
+             "tier": "code", "name": None, "part": part,
              "refs": sorted({n.id for n in ast.walk(s) if isinstance(n, ast.Name) and n.id in names})}
         info = _feature_info(s, src, planes)
         if info:
@@ -106,7 +137,7 @@ def analyze(src, filename="part.py"):
                 f["constrained"] = True
                 f["points"] = info["points"]  # drawn points: where points(sketch) puts holes
             if info.get("uses_pending"):  # an extrude/revolve without a sketch takes all pending ones
-                f["pending"], pending = pending, []
+                f["pending"], pendings[part] = pending, []
             if info.get("label"):
                 f["label"] = info["label"](f.get("pending", []))
         if f["name"]:
@@ -114,7 +145,7 @@ def analyze(src, filename="part.py"):
             if f["kind"] == "plane":
                 planes.add(f["name"])
         feats.append(f)
-    return {"part": name, "block_line": block.lineno, "features": feats}
+    return {"part": parts[0]["name"], "parts": parts, "block_line": blocks[0][0].lineno, "features": feats}
 
 
 # --- Features: code read back as editable features (docs/05-feature-model.md) ---------------
@@ -558,10 +589,10 @@ def _ensure_caad_imports(src):
 
 
 def _feature_stmt(src, index):
-    block, _ = _find_part_block(ast.parse(src))
-    if block is None or not 0 <= index < len(block.body):
+    nodes = _feature_nodes(ast.parse(src))
+    if not 0 <= index < len(nodes):
         raise ValueError(f"There is no feature {index}.")
-    return block.body[index]
+    return nodes[index][0]
 
 
 def _default_expr(value):
@@ -769,7 +800,7 @@ def _patch_hole(src, stmt, name, expr):
             raise ValueError("Only holes at a sketch's points can drill the other way or start at the far side.")
         at[name] = bool(expr and expr != "False")
         if name == "far":
-            at["far"] = _find_part_block(ast.parse(src))[1] if at["far"] else None
+            at["far"] = _part_of(src, stmt.lineno) if at["far"] else None
         return src[:span[0]] + _points_call(at["sketch"], at["reverse"], at["far"]) + src[span[1]:]
     if not expr:
         raise ValueError(f"The hole's {'position' if name == 'locations' else 'type'} is required.")
@@ -948,7 +979,7 @@ def _drills_away(src, after, sketch, filename="part.py"):
         ns = {"__name__": "__caad__", "__file__": filename}
         upto = None if after is None else after
         exec(compile(_truncate(src, filename, upto), filename, "exec"), ns)
-        part = ns[_find_part_block(ast.parse(src))[1]].part
+        part = ns[_insert_target(ast.parse(src), after)[2]].part
         plane = Plane(caad.points(ns[sketch])[0])
         step = 0.01
         into = part.is_inside(plane.origin - plane.z_dir * step)
@@ -958,22 +989,30 @@ def _drills_away(src, after, sketch, filename="part.py"):
         return False
 
 
+def _insert_target(tree, after):
+    """Where a new feature after feature `after` goes (None: at the end, -1: first): (part block, position in it
+    to insert after, -1 for its start, part name). It joins the part of the feature it follows."""
+    nodes = _feature_nodes(tree)
+    if after is not None and after < 0:
+        block, name, _ = _part_blocks(tree)[0]
+        return block, -1, name
+    stmt, block, name = nodes[-1 if after is None else min(after, len(nodes) - 1)]
+    return block, block.body.index(stmt), name
+
+
 def insert_feature(src, after, kind, params):
     """Source with a new feature after feature `after` (None: at the end, -1: first), in canonical form.
     A sketch gets the next free name `skN`; params are {"plane": expr, "body": [lines]} for a sketch,
     {"base", "offset", "rx", "ry", "rz"} for a plane (named `plN`), else the call's arguments as expressions.
     Returns {src, index, name}."""
     tree = ast.parse(src)
-    block, _ = _find_part_block(tree)
-    if block is None:
+    if not _part_blocks(tree):
         raise ValueError("This file has no `with BuildPart()` block to add to.")
     params = dict(params)
     after = after if isinstance(after, int) else None  # JS null arrives as JsNull
     name = None
     if kind == "sketch" and any("Constrained()" in line for line in params.get("body") or []):
         src = _ensure_import(src, "caad", "Constrained")
-        tree = ast.parse(src)
-        block, _ = _find_part_block(tree)
     if kind == "sketch":
         name = _free_sketch_name(src)
         body = list(params.get("body") or ["pass"])
@@ -989,8 +1028,6 @@ def insert_feature(src, after, kind, params):
         lines = [f"with Locations({at}):", "    " + _create(cls, params)[0]]
         if "points(" in at:
             src = _ensure_import(src, "caad", "points")
-            tree = ast.parse(src)
-            block, _ = _find_part_block(tree)
     elif kind == "plane":
         feats = analyze(src)["features"]
         planes = _plane_names(feats if after is None else feats[:after + 1])
@@ -1005,26 +1042,28 @@ def insert_feature(src, after, kind, params):
     else:
         lines = _create(kind, params)
     t = _Text(src)
+    block, pos, _ = _insert_target(ast.parse(src), after)
     first = block.body[0]
     indent = t.lines[first.lineno - 1][:first.col_offset]
     text = "".join(indent + line + "\n" for line in lines)
     n = len(block.body)
     only_pass = n == 1 and isinstance(first, ast.Pass)
+    before = sum(len(b.body) for b, _, _ in _part_blocks(ast.parse(src)) if b.lineno < block.lineno)  # features in earlier blocks
     # Each new feature is its own paragraph: a blank line between it and the features around it (docs/09).
     # Existing code is never reformatted, so a blank line already there is used rather than added.
     blank = lambda i: i >= len(t.lines) or not t.lines[i].strip()  # 0-based line index; past the end counts as blank
     if only_pass:
-        a, b, index = t.starts[first.lineno - 1], t.starts[first.end_lineno], 0
-    elif after is not None and after < 0:
+        a, b, index = t.starts[first.lineno - 1], t.starts[first.end_lineno], before
+    elif pos < 0:
         a = b = t.starts[first.lineno - 1]
-        index = 0
+        index = before
         text += "\n"
     else:
-        stmt = block.body[n - 1 if after is None else min(after, n - 1)]
+        stmt = block.body[pos]
         a = b = t.starts[stmt.end_lineno]
-        index = (n - 1 if after is None else min(after, n - 1)) + 1
+        index = before + pos + 1
         text = "\n" + text
-        if index < n and not blank(stmt.end_lineno):
+        if pos + 1 < n and not blank(stmt.end_lineno):
             text += "\n"
     if a == len(src) and src and not src.endswith("\n"):
         text = "\n" + text
@@ -1042,8 +1081,7 @@ def delete_feature(src, index):
     if users:
         names = "; ".join(f"{g['index'] + 1}. {g['label']}" for g in users)
         raise ValueError(f"'{f['name'] or f['label']}' is used by {names}. Change or delete {'that' if len(users) == 1 else 'those'} first.")
-    block, _ = _find_part_block(ast.parse(src))
-    stmt = block.body[index]
+    stmt, block, _ = _feature_nodes(ast.parse(src))[index]
     t = _Text(src)
     a, b = t.starts[stmt.lineno - 1], t.starts[stmt.end_lineno]
     if src[a:t.start(stmt)].strip() or src[t.end(stmt):b].split("#")[0].strip():
@@ -1089,8 +1127,7 @@ def rename_feature(src, index, name, old=None):
     import caad
     if hasattr(build123d, name) or hasattr(caad, name) or hasattr(builtins, name):
         raise ValueError(f"{name} is a name of {'build123d' if hasattr(build123d, name) else 'caad' if hasattr(caad, name) else 'Python'}: choose another.")
-    block, _ = _find_part_block(tree)
-    stmt = block.body[index]
+    stmt = _feature_nodes(tree)[index][0]
     start = (stmt.lineno, stmt.col_offset)
     inside = lambda n: start <= (n.lineno, n.col_offset) and (n.end_lineno, n.end_col_offset) <= (stmt.end_lineno, stmt.end_col_offset)
     nodes = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == old and (n.lineno, n.col_offset) >= start]
@@ -1984,12 +2021,78 @@ def _forget_project_modules():
 
 
 def _truncate(src, filename, upto):
-    """AST of the file with the part block cut after feature `upto` (inclusive)."""
+    """AST of the file run up to feature `upto` (inclusive; -1: none): the part block holding it is cut after it,
+    and what follows that block is left out (later parts don't exist yet at that point)."""
     tree = ast.parse(src, filename)
-    block, _ = _find_part_block(tree)
-    if block is not None and upto is not None and upto < len(block.body) - 1:
-        block.body = block.body[: upto + 1] or [ast.copy_location(ast.Pass(), block.body[0])]  # upto -1: nothing
+    nodes = _feature_nodes(tree)
+    if upto is None or not nodes or upto >= len(nodes) - 1:
+        return tree
+    if upto < 0:
+        block = nodes[0][1]
+        block.body = [ast.copy_location(ast.Pass(), block.body[0])]
+    else:
+        stmt, block, _ = nodes[upto]
+        block.body = block.body[: block.body.index(stmt) + 1]
+    tree.body = tree.body[: tree.body.index(block) + 1]
     return tree
+
+
+def _built_parts(ns, info):
+    """The parts the run built, in the file's order: [(name, shape)]. A part whose block didn't run yet (rolled
+    back to before it) or that is still empty is left out; a file without a named part block shows its last Part."""
+    out = []
+    for p in info.get("parts") or []:
+        builder = ns.get(p["name"]) if p["name"] else None
+        shape = builder.part if isinstance(builder, BuildPart) else None
+        if shape is not None and not shape.is_null:
+            out.append((p["name"], shape))
+    if not out:
+        shape = _last_part(ns)
+        if shape is not None and not shape.is_null:
+            out.append((None, shape))
+    return out
+
+
+def _combined(parts):
+    """One shape for several parts (a Compound with them as children), or the part itself when there is one."""
+    from build123d import Compound
+    if not parts:
+        return None
+    if len(parts) == 1:
+        return parts[0][1]
+    return Compound(children=[s for _, s in parts])
+
+
+def _tessellate_parts(parts):
+    """One mesh for all parts: their faces and edges numbered in a row, part after part, and `parts` with each
+    part's name and its [first, count] of faces and edges (the view colours each part)."""
+    out, ranges = None, []
+    for name, shape in parts:
+        m = tessellate(shape)
+        if out is None:
+            out = {**m, "faces": [], "face_types": [], "edges": [], "positions": [], "indices": []}
+            bb = list(m["bbox"])
+        base, ibase = len(out["positions"]) // 3, len(out["indices"])
+        ranges.append({"name": name, "faces": [len(out["faces"]), len(m["faces"])], "edges": [len(out["edges"]), len(m["edges"])]})
+        out["positions"] += m["positions"]
+        out["indices"] += [i + base for i in m["indices"]]
+        out["faces"] += [[a + ibase, c] for a, c in m["faces"]]
+        out["face_types"] += m["face_types"]
+        out["edges"] += m["edges"]
+        bb = [min(bb[0], m["bbox"][0]), min(bb[1], m["bbox"][1]), min(bb[2], m["bbox"][2]),
+              max(bb[3], m["bbox"][3]), max(bb[4], m["bbox"][4]), max(bb[5], m["bbox"][5])]
+    out["bbox"] = bb
+    out["parts"] = ranges
+    return out
+
+
+def _objs(kind):
+    """The shown faces or edges, numbered as in the mesh: part after part. [(object, part name, part shape)]."""
+    cur = globals().get("_current") or {}
+    out = []
+    for name, shape in cur.get("parts") or []:
+        out += [(o, name, shape) for o in (shape.faces() if kind == "face" else shape.edges())]
+    return out
 
 
 def _last_part(ns):
@@ -2040,12 +2143,8 @@ def run(src, filename="part.py", upto=None):
         if f is not None:
             f["sketch"] = {"dof": s["dof"], "message": s["message"]}
 
-    builder = ns.get(info["part"]) if info["part"] else None
-    shape = None
-    if isinstance(builder, BuildPart):
-        shape = builder.part  # on error: the part as it was before the failing feature
-    if shape is None:
-        shape = _last_part(ns)
+    parts = _built_parts(ns, info)  # on error: each part as it was before the failing feature
+    shape = _combined(parts)
     for f in feats:
         if f["index"] > last:
             f["status"] = "rolled-back"
@@ -2055,9 +2154,9 @@ def run(src, filename="part.py", upto=None):
             f["status"] = "error"
         else:
             f["status"] = "ok"
-    mesh = tessellate(shape) if shape is not None and not shape.is_null else None
+    mesh = _tessellate_parts(parts) if parts else None
     t2 = time.perf_counter()
-    globals()["_current"] = {"ns": ns, "shape": shape, "part": info["part"]}
+    globals()["_current"] = {"ns": ns, "shape": shape, "part": info["part"], "parts": parts}
     return {"ok": error is None, "timeline": info, "upto": last, "error": error, "mesh": mesh,
             "sketches": _sketch_outlines(ns, feats, last), "planes": _plane_outlines(ns, feats, last, shape),
             "summary": _summary(shape) if mesh else None, "params": _params(src, ns),
@@ -2096,9 +2195,9 @@ def render_part(src, filename="part.py", upto=None, files=None, section=None, re
     try:
         with _ProjectSwap(files):
             r = run(src, filename, upto)
-            shape = globals()["_current"]["shape"] if r["mesh"] is not None else None
+            shapes = [sh for _, sh in globals()["_current"]["parts"]] if r["mesh"] is not None else []
         r["mesh"] = None
-        r["meshes"] = _render_meshes([shape], section, region) if shape is not None else []
+        r["meshes"] = _render_meshes(shapes, section, region)  # each part in its own colour
         return r
     finally:
         if had_current:
@@ -2441,13 +2540,14 @@ def _env():
     return {**vars(build123d), **cur.get("ns", {})}
 
 
-def _base_name():
-    """Name to start selectors from: the BuildPart builder, or the variable holding the shown part."""
+def _base_name(part=None, shape=None):
+    """Name to start selectors from: the part's builder, or the variable holding the shown shape."""
     cur = globals()["_current"]
-    if cur["part"]:
-        return cur["part"]
+    if part:
+        return part
+    shape = cur["shape"] if shape is None else shape
     for k, v in cur["ns"].items():
-        if v is cur["shape"] and not k.startswith("_"):
+        if v is shape and not k.startswith("_"):
             return k
     return None
 
@@ -2512,11 +2612,19 @@ def select(kind, indices):
     cur = globals().get("_current")
     if not cur or cur["shape"] is None:
         return {"items": [], "selectors": []}
-    objs = cur["shape"].faces() if kind == "face" else cur["shape"].edges()
-    targets = [objs[i] for i in indices]
-    items = [{"kind": kind, "index": i, **(_face_info(t) if kind == "face" else _edge_info(t))} for i, t in zip(indices, targets)]
-    base = _base_name()
+    every = _objs(kind)
+    targets = [every[i][0] for i in indices]
+    items = [{"kind": kind, "index": i, "part": every[i][1], **(_face_info(t) if kind == "face" else _edge_info(t))}
+             for i, t in zip(indices, targets)]
+    parts = {every[i][1] for i in indices}
     selectors = []
+    if len(parts) > 1:  # several parts: a list of each item's own selector
+        singles = [select(kind, [i])["selectors"][0] for i in indices]
+        return {"items": items, "selectors": [{"expr": "[" + ", ".join(x["expr"] for x in singles) + "]",
+                                               "fragile": any(x["fragile"] for x in singles)}]}
+    part, shape = every[indices[0]][1], every[indices[0]][2]
+    objs = shape.faces() if kind == "face" else shape.edges()
+    base = _base_name(part, shape)
     if base:
         env = _env()
         seen = set()
@@ -2540,7 +2648,8 @@ def select(kind, indices):
             selectors.append({"expr": "[" + ", ".join(x["expr"] for x in singles) + "]",
                               "fragile": any(x["fragile"] for x in singles)})
         if not selectors:
-            selectors.append({"expr": f"{base}.{kind}s()[{indices[0]}]", "fragile": True})
+            local = next(k for k, o in enumerate(objs) if o.is_same(targets[0]))
+            selectors.append({"expr": f"{base}.{kind}s()[{local}]", "fragile": True})
     return {"items": items, "selectors": selectors}
 
 
@@ -2551,8 +2660,7 @@ def measure(picks):
     cur = globals().get("_current")
     if not cur or cur["shape"] is None or not picks:
         return {}
-    shape = cur["shape"]
-    objs = [(p["kind"], (shape.faces() if p["kind"] == "face" else shape.edges())[p["index"]]) for p in picks]
+    objs = [(p["kind"], _objs(p["kind"])[p["index"]][0]) for p in picks]
     out = {}
     if len(objs) == 2:
         (ka, a), (kb, b) = objs
@@ -2582,8 +2690,7 @@ def resolve(kind, expr):
     except Exception:  # noqa: BLE001
         return []
     got = got if isinstance(got, list) else [got]
-    objs = cur["shape"].faces() if kind == "face" else cur["shape"].edges()
-    return [i for i, o in enumerate(objs) if any(o.is_same(g) for g in got)]
+    return [i for i, (o, _, _) in enumerate(_objs(kind)) if any(o.is_same(g) for g in got)]
 
 
 # --- Agent helpers ---------------------------------------------------------------------------
@@ -2789,9 +2896,8 @@ def highlight_indices(expr):
     if len(faces) + len(edges) < len(got):
         others = {type(g).__name__ for g in got if not isinstance(g, (Face, Edge))}
         return {"error": f"The selector returned {', '.join(sorted(others))}; select faces or edges."}
-    shape = cur["shape"]
-    return {"faces": [i for i, f in enumerate(shape.faces()) if any(f.is_same(g) for g in faces)],
-            "edges": [i for i, e in enumerate(shape.edges()) if any(e.is_same(g) for g in edges)]}
+    return {"faces": [i for i, (f, _, _) in enumerate(_objs("face")) if any(f.is_same(g) for g in faces)],
+            "edges": [i for i, (e, _, _) in enumerate(_objs("edge")) if any(e.is_same(g) for g in edges)]}
 
 
 # --- Sketching ---------------------------------------------------------------------------------
