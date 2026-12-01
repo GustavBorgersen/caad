@@ -65,8 +65,10 @@ export class Viewer {
   private faceVertices: [number, number][] = []; // [first vertex, last vertex] per face
   private edgeOfSegment = new Uint32Array(0);
   private edgeVertices: [number, number][] = [];
-  private marked: LineSegments2 | null = null; // wide lines for selected, hovered and highlighted edges
-  private markedMaterial = new LineMaterial({ linewidth: MARKED_EDGE_PX, vertexColors: true, depthTest: true });
+  // Wide lines for highlighted (agent), hovered and selected edges: one object and material per colour, as
+  // LineMaterial's vertexColors draws stray lines on some GPUs (Intel HD 4400 with Mesa, in Chrome on Linux).
+  private marked: LineSegments2[] = [];
+  private markedMaterials: LineMaterial[] = [];
   /** The view's size in CSS pixels, shared by every wide line (LineMaterial) here and in the sketch editor. */
   readonly lineResolution = new THREE.Vector2(1, 1);
   /** A wide line's material, in pixels, sized with the view. */
@@ -90,7 +92,7 @@ export class Viewer {
   private viewListeners = new Set<() => void>();
 
   constructor(private el: HTMLElement) {
-    this.markedMaterial.uniforms.resolution.value = this.lineResolution;
+    this.markedMaterials = [0, 1, 2].map(() => this.lineMaterial({ linewidth: MARKED_EDGE_PX, depthTest: true }));
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); // transparent: the view's gradient shows through
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.renderer.setClearColor(0x000000, 0);
@@ -114,7 +116,7 @@ export class Viewer {
   /** Show a new mesh. `fit` re-frames the camera (new part); otherwise the view stays put (rebuild). */
   setMesh(mesh: Mesh | null, fit: boolean, preview = false) {
     for (const obj of [this.faces, this.edges]) if (obj) { this.scene.remove(obj); obj.geometry.dispose(); obj.material.dispose(); }
-    if (this.marked) { this.scene.remove(this.marked); this.marked.geometry.dispose(); this.marked = null; }
+    this.clearMarkedEdges();
     this.faces = this.edges = null;
     this.data = mesh;
     this.hovered = null;
@@ -668,12 +670,11 @@ export class Viewer {
         this.render();
       }
     });
+    // The context menu opens when the right button comes up without having moved (a right drag pans). Not on the
+    // browser's contextmenu event: on Linux it comes when the button goes down, before we know it isn't a drag.
     let right: { x: number; y: number } | null = null;
-    canvas.addEventListener("contextmenu", (ev) => {
-      ev.preventDefault();
-      if (right && Math.hypot(ev.clientX - right.x, ev.clientY - right.y) > 4) return; // a pan, not a click
-      this.onContext(this.tool ? null : this.pick(ev as PointerEvent), ev);
-    });
+    const context = (ev: MouseEvent) => this.onContext(this.tool ? null : this.pick(ev as PointerEvent), ev);
+    canvas.addEventListener("contextmenu", (ev) => ev.preventDefault()); // never the browser's own menu
     canvas.addEventListener("pointerdown", (ev) => {
       if (ev.button === 2) right = { x: ev.clientX, y: ev.clientY };
       down = { x: ev.clientX, y: ev.clientY };
@@ -684,6 +685,12 @@ export class Viewer {
       } else if (ev.button === 0) turning = { pivot: null, x: ev.clientX, y: ev.clientY, x0: ev.clientX, y0: ev.clientY };
     }, { capture: true }); // before OrbitControls, so a taken drag doesn't orbit
     canvas.addEventListener("pointerup", (ev) => {
+      if (ev.button === 2 && right) {
+        const click = Math.hypot(ev.clientX - right.x, ev.clientY - right.y) <= 4;
+        right = null;
+        if (click) context(ev);
+        return;
+      }
       if (ev.button === 0) turning = null;
       if (taken) {
         taken = false;
@@ -735,30 +742,35 @@ export class Viewer {
     this.updateMarkedEdges();
   }
 
+  private clearMarkedEdges() {
+    for (const m of this.marked) { this.scene.remove(m); m.geometry.dispose(); }
+    this.marked = [];
+  }
+
   /** Wide lines for marked edges, later marks (selection) drawn over earlier ones (agent). */
   private updateMarkedEdges() {
-    if (this.marked) { this.scene.remove(this.marked); this.marked.geometry.dispose(); this.marked = null; }
+    this.clearMarkedEdges();
     if (!this.data) return;
-    const marks: [Pick, THREE.Color][] = [
-      ...this.agent.map((p): [Pick, THREE.Color] => [p, COLORS.edgeAgent]),
-      ...(this.hovered ? [[this.hovered, COLORS.edgeHover] as [Pick, THREE.Color]] : []),
-      ...this.selection.map((p): [Pick, THREE.Color] => [p, COLORS.edgeSelected]),
-    ].filter(([p]) => p.kind === "edge");
-    if (!marks.length) return;
-    const pos: number[] = [], col: number[] = [];
-    for (const [p, c] of marks) {
-      const pts = this.data.edges[p.index].points;
-      for (let k = 0; k + 5 < pts.length; k += 3) {
-        pos.push(...pts.subarray(k, k + 6));
-        col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+    const groups: [Pick[], THREE.Color][] = [
+      [this.agent, COLORS.edgeAgent],
+      [this.hovered ? [this.hovered] : [], COLORS.edgeHover],
+      [this.selection, COLORS.edgeSelected],
+    ];
+    groups.forEach(([picks, color], i) => {
+      const pos: number[] = [];
+      for (const p of picks) {
+        if (p.kind !== "edge") continue;
+        const pts = this.data!.edges[p.index].points;
+        for (let k = 0; k + 5 < pts.length; k += 3) pos.push(...pts.subarray(k, k + 6));
       }
-    }
-    const geo = new LineSegmentsGeometry();
-    geo.setPositions(pos);
-    geo.setColors(col);
-    this.marked = new LineSegments2(geo, this.markedMaterial);
-    this.marked.renderOrder = 1;
-    this.scene.add(this.marked);
+      if (!pos.length) return;
+      const material = this.markedMaterials[i];
+      material.color.copy(color);
+      const line = new LineSegments2(new LineSegmentsGeometry().setPositions(pos), material);
+      line.renderOrder = 1 + i;
+      this.marked.push(line);
+      this.scene.add(line);
+    });
   }
 }
 

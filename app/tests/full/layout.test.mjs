@@ -65,6 +65,22 @@ step("right-click a flat face: the menu offers what fits it; Sketch on face star
   await page.waitForFunction(() => !window.caad.sketcher.active && window.caad.commands.currentMode() === "part", { timeout: 30_000 });
 });
 
+step("the context menu opens when the right button comes up, never after a right drag (a pan)", async () => {
+  const [x, y] = await canvasAt(0.04, 0.5);
+  await page.mouse.move(x, y);
+  await page.mouse.down({ button: "right" });
+  await sleep(300);
+  check(!(await page.$(".menu")), "no menu while the button is down (Chrome on Linux sends contextmenu then)");
+  await page.mouse.move(x + 40, y + 30, { steps: 5 });
+  await page.mouse.up({ button: "right" });
+  await sleep(300);
+  check(!(await page.$(".menu")), "no menu after a right drag");
+  await page.mouse.click(x, y, { button: "right" });
+  await page.waitForSelector(".menu", { timeout: 5000 });
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector(".menu"), { timeout: 5000 });
+});
+
 step("right-click the empty view: standard views; the view cube turns with the camera", async () => {
   const [x, y] = await canvasAt(0.04, 0.5);
   await page.mouse.click(x, y, { button: "right" });
