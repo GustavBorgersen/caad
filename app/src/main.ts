@@ -7,7 +7,7 @@ import { FeatureDialog } from "./feature-dialog";
 import { FilesPanel, PY_NAME } from "./files";
 import { History } from "./history";
 import { icon } from "./icons";
-import { Kernel, type BuildResult, type Feature, type Kind, type SelectInfo } from "./kernel";
+import { Kernel, type BuildResult, type ExportResult, type Feature, type Kind, type SelectInfo } from "./kernel";
 import { canOpenFolders, canReopen, examples, forgetFolder, indexWorkspace, openFolder, partNames, projectFile, projectOf, recentFolders, rememberFolder, reopen,
   type Recent, type ScannedFile, type Workspace, type WorkspaceIndex } from "./project";
 import { RegionPicker } from "./regions";
@@ -317,7 +317,7 @@ const files = new FilesPanel($("parts"), {
   },
   switchTo: (c) => switchWorkspace(c),
   forget: (name) => forgetFolder(name),
-  exportPart: async (path, format) => { if (path !== state.path) await openPart(path); runExport(format); },
+  exportPart: async (path, format, part) => { if (path !== state.path) await openPart(path); runExport(format, part); },
   newDesignSource: newPartSource,
   parts: (path, scanned) => path === state.path ? partNames(editor.text) : scanned,
   async renamePart(path, part, row) {
@@ -391,33 +391,44 @@ async function syncProject(path: string) {
 }
 
 /**
- * Export the open part (all its features) as STEP or STL into its project's exports/, where the browser lists it
- * (click to download). A part in no project downloads directly.
+ * Export the open design (all its features) as STEP or STL into its project's exports/ (docs/08, Export), where the
+ * Files tree lists it: a part alone into exports/<design>/<part>.<format>; the whole design as one assembly STEP,
+ * exports/<design>.step, or one STL per part in exports/<design>/. A design in no project exports next to it.
  */
-async function exportPart(format: "step" | "stl"): Promise<{ path?: string; bytes: number; summary: NonNullable<BuildResult["summary"]> }> {
+async function exportPart(format: "step" | "stl", part?: string): Promise<{ paths: string[]; bytes: number; summary: ExportResult["summary"]; skipped: string[] }> {
   const ws = state.workspace, path = state.path;
-  if (!ws || !path) throw new Error("No part is open.");
+  if (!ws || !path) throw new Error("No design is open.");
   if (!(await kernel.whenReady(100_000))) throw new Error("The CAD kernel is still loading.");
-  const r = await kernel.exportPart(editor.text, path, format);
-  const name = `${path.split("/").pop()!.replace(/\.py$/, "")}.${format}`;
+  const r = await kernel.exportPart(editor.text, path, format, part);
+  const design = path.split("/").pop()!.replace(/\.py$/, "");
   const project = projectOf(state.index, path);
-  if (!project) {
-    saveAs(new Blob([r.data as Uint8Array<ArrayBuffer>]), name);
-    return { bytes: r.data.length, summary: r.summary };
+  const root = project ? project.root : path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+  const base = `${root ? `${root}/` : ""}exports/`;
+  const paths: string[] = [];
+  for (const f of r.files) {
+    const out = !part && format === "step" ? `${base}${design}.step` : `${base}${design}/${f.part ?? design}.${format}`;
+    await ws.writeBytes(out, f.data);
+    paths.push(out);
   }
-  const out = `${project.root ? `${project.root}/` : ""}exports/${name}`;
-  await ws.writeBytes(out, r.data);
   await refreshBrowser();
-  return { path: out, bytes: r.data.length, summary: r.summary };
+  return { paths, bytes: r.files.reduce((n, f) => n + f.data.length, 0), summary: r.summary, skipped: r.skipped };
 }
 
-async function runExport(format: "step" | "stl") {
-  say(`Exporting ${format.toUpperCase()}…`);
-  try {
-    const r = await exportPart(format);
-    if (r.path) message(`Exported ${r.path} (${Math.ceil(r.bytes / 1000)} kB)`, { action: "Download", run: () => download(r.path!) });
-    else say(`Downloaded the ${format.toUpperCase()} file.`);
-  } catch (e) { say((e as Error).message, true); }
+/** "Exported …": where the files went, and the parts left out. */
+function exportMessage(r: { paths: string[]; bytes: number; skipped: string[] }, format: "step" | "stl") {
+  const kb = `${Math.ceil(r.bytes / 1000)} kB`;
+  const dir = r.paths[0].slice(0, r.paths[0].lastIndexOf("/") + 1);
+  const what = r.paths.length === 1 ? `${r.paths[0]} (${kb})`
+    : `${r.paths.length} ${format.toUpperCase()} files into ${dir}: ${r.paths.map((p) => p.slice(dir.length)).join(", ")} (${kb})`;
+  const left = r.skipped.length ? ` · ${r.skipped.join(", ")} ${r.skipped.length === 1 ? "has" : "have"} no solid, not exported` : "";
+  const here = state.workspace?.writable ? "" : " · the examples keep it in this page: click it under Exports to download";
+  return `Exported ${what}${left}${here}`;
+}
+
+async function runExport(format: "step" | "stl", part?: string) {
+  say(`Exporting ${part ? `${part} as ` : ""}${format.toUpperCase()}…`);
+  try { message(exportMessage(await exportPart(format, part), format)); }
+  catch (e) { say((e as Error).message.replace(/^\w*Error: /, ""), true); }
 }
 
 function saveAs(blob: Blob, name: string) {
@@ -787,12 +798,21 @@ async function renamePart(part: string, row?: HTMLElement) {
 }
 
 function partMenu(part: string, at: { x: number; y: number }) {
+  menu(at, [{ header: `${part} · part`, items: partMenuItems(part) }, { items: [
+    { label: "Show all parts", icon: "eye", disabled: !hiddenParts().size, run: () => { if (state.path) state.hidden.delete(state.path); showTimeline(); } },
+  ] }]);
+}
+
+/** What a part's menus offer (the parts list, the view): export it alone, rename, hide or show it. */
+function partMenuItems(part: string): MenuItem[] {
   const hidden = hiddenParts();
-  menu(at, [{ header: `${part} · part`, items: [
+  return [
+    { label: "Export STEP", icon: "download", meta: "this part", run: () => runExport("step", part) },
+    { label: "Export STL", icon: "download", meta: "this part", run: () => runExport("stl", part) },
+    "-",
     { label: "Rename", icon: "rename", key: "f2", run: () => renamePart(part) },
     { label: hidden.has(part) ? "Show" : "Hide", icon: hidden.has(part) ? "eye" : "eyeOff", run: () => togglePart(part) },
-    { label: "Show all parts", icon: "eye", disabled: !hidden.size, run: () => { if (state.path) state.hidden.delete(state.path); showTimeline(); } },
-  ] }]);
+  ];
 }
 
 /** The feature the cursor in the code is in, marked in the timeline (docs/09: code and timeline map one to one). */
@@ -1045,9 +1065,9 @@ register(...PART.map(([kind, label, key, title]): Command => ({
 register({
   id: "export", label: "Export", icon: "download", mode: "part", toolbar: "more", title: "STEP or STL, into the project's exports/",
   enabled: hasPart,
-  run: (anchor) => menu(anchor ?? { x: innerWidth / 2, y: 70 }, [{ header: "Export the part", items: [
-    { label: "STEP", meta: "exact geometry, for CAD", icon: "download", run: () => runExport("step") },
-    { label: "STL", meta: "a mesh, for printing", icon: "download", run: () => runExport("stl") },
+  run: (anchor) => menu(anchor ?? { x: innerWidth / 2, y: 70 }, [{ header: "Export the design", items: [
+    { label: "STEP", meta: "one assembly, the parts named", icon: "download", run: () => runExport("step") },
+    { label: "STL", meta: "one file per part, for printing", icon: "download", run: () => runExport("stl") },
   ] }]),
 });
 register(...TOOLS.map(([tool, label, ic, key, title]): Command => ({
@@ -1138,6 +1158,8 @@ viewer.onContext = (pick, ev) => {
     if (expr) { await navigator.clipboard?.writeText(expr).catch(() => {}); say(`Copied ${expr}`); }
   } };
   const header = `${pick.kind === "face" ? "Face" : "Edge"} · ${pick.type.toLowerCase()}`;
+  const owner = viewer.partOf(part);
+  const partSection: MenuSection[] = owner ? [{ header: `${owner} · part`, items: partMenuItems(owner) }] : [];
   menu(at, [{ header, items: pick.kind === "face" ? [
     { label: "Sketch on face", icon: "sketch", key: "s", disabled: !flat || !hasPart(), run: later(() => run("sketch")) },
     { label: "Extrude face", icon: "extrude", key: "e", disabled: !hasPart(), run: later(() => run("extrude")) },
@@ -1150,7 +1172,7 @@ viewer.onContext = (pick, ev) => {
     { label: "Chamfer", icon: "chamfer", disabled: !hasPart(), run: later(() => run("chamfer")) },
     "-",
     copy,
-  ] }]);
+  ] }, ...partSection]);
 };
 
 // --- The top bar, the rail and the dock ---------------------------------------------------------------------------------

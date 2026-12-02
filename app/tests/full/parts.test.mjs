@@ -126,6 +126,51 @@ step("the selection chip names the part", async () => {
   await app.shot("parts-list.png");
 });
 
+step("export (step 5): a part from the parts list or the view, alone; the design as one STEP assembly or one STL per part", async () => {
+  const clickItem = async (label, header) => {
+    await page.waitForSelector(".menu button.it", { timeout: 10_000 });
+    return page.evaluate(([l, h]) => {
+      const menu = document.querySelector(".menu");
+      const heads = [...menu.querySelectorAll(".h")].map((x) => x.textContent);
+      let section = null;
+      for (const el of menu.children) {
+        if (el.classList.contains("h")) section = el.textContent;
+        else if (el.matches("button.it") && el.querySelector(".l").textContent === l && (!h || section === h)) { el.click(); return heads; }
+      }
+      return heads;
+    }, [label, header]);
+  };
+  const has = (p) => page.waitForFunction((x) => window.caad.state.files.some((f) => f.path === x), { timeout: 60_000 }, p);
+  await page.click('#part-list li[data-part="lid"]', { button: "right" });
+  await clickItem("Export STL");
+  await has("caad-examples/exports/box/lid.stl");
+  check(/^Exported caad-examples\/exports\/box\/lid\.stl \(\d+ kB\)/.test(await app.message()) && !/Download$/.test(await app.message()), "the parts list: the lid alone, the message says where", await app.message());
+
+  // The view: right-click a face of the box, and its part's section offers the same.
+  const face = await page.evaluate(async () => (await window.caad.kernel.resolve("face", "box.faces().sort_by(Axis.X)[0]")).value[0]);
+  await page.evaluate((i) => window.caad.viewer.onContext({ kind: "face", index: i, type: "PLANE", point: [-30, 0, 10] }, new MouseEvent("contextmenu", { clientX: 500, clientY: 300 })), face);
+  const heads = await clickItem("Export STEP", "box · part");
+  check(heads.join() === "Face · plane,box · part", "the view's menu: the face, then its part", heads);
+  await has("caad-examples/exports/box/box.step");
+  const lidStl = await page.evaluate(async () => (await window.caad.state.workspace.blob("caad-examples/exports/box/lid.stl")).size);
+
+  // The design: STL one per part (the top bar), STEP one assembly with the parts named (the Files tree).
+  await page.click('#commands [data-command="export"]');
+  await clickItem("STL");
+  await page.waitForFunction(() => /Exported 2 STL files into caad-examples\/exports\/box\/: box\.stl, lid\.stl/.test(window.caad.lastMessage()), { timeout: 60_000 });
+  await page.click("#tab-files");
+  await page.click(`#parts li.file[data-path="${PATH}"]`, { button: "right" });
+  await clickItem("Export STEP");
+  await has("caad-examples/exports/box.step");
+  const step = await page.evaluate(async () => {
+    const ws = window.caad.state.workspace;
+    return { text: await (await ws.blob("caad-examples/exports/box.step")).text(), lid: (await ws.blob("caad-examples/exports/box/lid.stl")).size };
+  });
+  check(step.text.startsWith("ISO-10303-21;") && /PRODUCT\('box'/.test(step.text) && /PRODUCT\('lid'/.test(step.text), "one STEP file, its parts named box and lid");
+  check(step.lid === lidStl, "the lid's STL from the design is the same as the lid's own");
+  await page.click("#tab-timeline");
+});
+
 step("making a part in the GUI: Extrude, Part New part, a typed name; the lid's own block (step 3)", async () => {
   const path = "caad-examples/designs/tray.py";
   const tray = `from build123d import *

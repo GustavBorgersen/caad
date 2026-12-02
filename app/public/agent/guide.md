@@ -8,7 +8,7 @@ How to work:
 - When the user says "this", "these edges", "here": call `get_selection` and use the verified selectors it returns. To show what you mean, use `highlight`.
 - Try uncertain code with `run_snippet` first; it changes nothing. It also loads other parts (`load_part`) to check how they fit: see *Several parts*.
 - Look at what you made with `render`: another part, several shapes together, a section or a close-up, without changing the user's view (*Checking your work*).
-- `export_part` writes STEP or STL into the project's `exports/`.
+- `export_part` writes STEP or STL into the project's `exports/`: a whole design (STEP: one assembly with the parts named, `exports/<design>.step`; STL: one file per part, `exports/<design>/<part>.stl`), or one part with `part`.
 - Follow the conventions in *Part files* and the *Modelling guidelines*: the user's timeline, the GUI's dialogs and sketch editor, and the quality of what you hand over depend on them.
 
 ## Part files

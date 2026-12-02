@@ -2,7 +2,7 @@
 // rollback across blocks, one mesh with each part's faces and edges, selection by part, the feature tools
 // (insert, delete, rename, dialogs, holes, sketches, export) in any block, and moving an extrude or revolve to a part.
 import { describe, test } from "node:test";
-import { call, check, near, tryCall } from "./env.mjs";
+import { call, check, near, py, pyval, tryCall } from "./env.mjs";
 
 const design = `from build123d import *
 from caad import Constrained, points
@@ -147,10 +147,23 @@ describe("several parts: editing features in any block", () => {
 });
 
 describe("several parts: export and renders", () => {
-  test("export writes every part; render_part shows each part", () => {
+  test("a design's STEP is one assembly with labelled parts; its STL one file per part; a part alone by name", () => {
     run(design);
     const step = call("export_part", design, "design.py", "step");
-    check(step.data.length > 1000 && near(step.summary.volume, BOX - FLOOR_HOLE + LID, 0.01), "the STEP has both parts", step.summary);
+    check(step.files.length === 1 && step.files[0].part == null && near(step.summary.volume, BOX - FLOOR_HOLE + LID, 0.01), "one STEP with both parts", step.summary);
+    py.FS.writeFile("/tmp/design.step", step.files[0].data);
+    const back = pyval(`from build123d import import_step\n_a = import_step("/tmp/design.step")\n[[c.label, round(c.volume, 1)] for c in _a.children]`);
+    check(back.map(([l]) => l).join() === "box,lid" && near(back[0][1], BOX - FLOOR_HOLE, 0.1) && near(back[1][1], LID, 0.1), "read back: the children box and lid", back);
+    const stl = call("export_part", design, "design.py", "stl");
+    check(stl.files.map((f) => f.part).join() === "box,lid" && stl.files.every((f) => f.data.length > 1000) && stl.skipped.length === 0, "an STL per part", stl.files.map((f) => f.part));
+    const lid = call("export_part", design, "design.py", "step", "lid");
+    py.FS.writeFile("/tmp/lid.step", lid.files[0].data);
+    check(lid.files.length === 1 && lid.files[0].part === "lid" && near(lid.summary.volume, LID, 0.01)
+      && near(pyval(`import_step("/tmp/lid.step").volume`), LID, 0.1), "the lid alone, as drawn", lid.summary);
+    check(/nope isn't a part of this design, so it can't be exported; the design's parts: box, lid/.test(tryCall("export_part", design, "design.py", "stl", "nope").error ?? ""), "an unknown part is refused");
+    const sketchOnly = design + "\nwith BuildPart() as part3:\n    with BuildSketch():\n        Circle(3)\n";
+    check(call("export_part", sketchOnly, "design.py", "stl").skipped.join() === "part3", "a part with no solid is left out, and named");
+    check(/part3 has no solid yet/.test(tryCall("export_part", sketchOnly, "design.py", "step", "part3").error ?? ""), "and can't be exported alone");
     const r = call("render_part", design, "design.py", undefined, {});
     check(r.meshes.length === 2, "one mesh per part, each in its own colour", r.meshes.length);
   });

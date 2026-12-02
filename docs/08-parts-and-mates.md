@@ -1,7 +1,7 @@
 # CAAD — Parts and mates
 
 **Date:** 2026-11-28
-**Status:** Agreed in a discussion (the workflow first, then checked in the kernel); naming, the `designs/` folder, export and import added the same day; the build order split into pull-request-sized steps 2026-12-01 (see *Build order*); steps 1 (several parts in the kernel and the view) and 2 (parts in the Timeline tab) built 2026-12-01, 3 (making parts in the GUI) and 4 (the designs folder and new examples) 2026-12-02
+**Status:** Agreed in a discussion (the workflow first, then checked in the kernel); naming, the `designs/` folder, export and import added the same day; the build order split into pull-request-sized steps 2026-12-01 (see *Build order*); steps 1 (several parts in the kernel and the view) and 2 (parts in the Timeline tab) built 2026-12-01, 3 (making parts in the GUI), 4 (the designs folder and new examples) and 5 (export per part and per design) 2026-12-02
 **Part of:** [04 — Roadmap](04-roadmap.md), phase 2 ("Parts and mates"), which replaces the separate *part studio* and *assembly* phases; builds on [05 — Feature model](05-feature-model.md) and [09 — Design goals](09-design-and-workflow.md)
 
 ## Problem
@@ -139,12 +139,13 @@ Export is a context-menu command (plus the top bar's *Export*, which acts on the
 
 | Right-click | *Export* gives | Into |
 | :-- | :-- | :-- |
-| **A part** (parts list, Files tree, view) | That part alone, as drawn, as STEP or STL | `exports/<design>/<part>.step` / `.stl` |
+| **A part** (parts list, Files tree, the view's part section) | That part alone, as drawn, as STEP or STL | `exports/<design>/<part>.step` / `.stl` |
 | **A design** (Files tree; or the top bar) | Everything: **STEP** as one assembly file, the parts placed and labelled with their names; **STL** as one file per part, as drawn | `exports/<design>.step`; `exports/<design>/<part>.stl` |
 
 - **STL per part**, because STL can't keep parts apart or name them, and each part is printed on its own (slicing lays it down anyway, doc 11).
-- **A design with one part** exports the same either way: that part.
-- **Without a project folder** (downloads instead of `exports/`), a design's STLs come as one zip.
+- **A design with one part** follows the same rules: its STEP is `exports/<design>.step`, its STL `exports/<design>/<part>.stl`, so a part's files are always in its design's folder (decided 2026-12-02).
+- **Every feature** is exported, also when the view is rolled back. **Parts with no solid** are left out, and the message names them. **Hidden parts** are exported: hiding is only view state.
+- **No downloads**: the files go into the workspace folder, which is on the user's computer, and the message says where. A design in no project exports into an `exports/` folder next to it. Old files in `exports/<design>/` (a part renamed or removed) are left alone. The bundled examples keep exports in the page; a click on one in the Files tree downloads it.
 - **Outside CAAD**, `caad.assembly()` returns the same placed and labelled `Compound` the design's STEP is made from.
 
 ## Import
@@ -243,7 +244,7 @@ In the page's kernel (build123d 0.13 in Node, as the tests boot it):
 | **2** (done) | **Parts in the Timeline tab** | The parts list above the features (name, colour, show/hide), a stripe in its part's colour on each feature row, renaming a part (<kbd>F2</kbd>: the block and every reference in the design), the part in the selection chip. Agent: rename in the guide | Parts can be seen, hidden and renamed in the GUI |
 | **3** (done) | **Making parts in the GUI** | The *Part* field in Extrude and Revolve (also when editing: changing it moves the feature, with its sketch when only it uses that sketch): *New part* with a name (prefilled `partN`, typed names made into Python names) writes a new block, or one of the design's parts writes `with <part>:` when it isn't the current block, splitting the block at the feature if needed; new features land in the right block at the rollback bar. The Fastened mate for a part drawn on another comes with the mates (step 8+). Agent: `edit_feature` with `part` / `new_part`, the guide | The box and lid can be modelled in one file from the GUI alone |
 | **4** (done) | **The designs folder and new examples** | `parts/` → `designs/` (`project.ts`, `files.ts`, doc 07, CLAUDE.md, the guide, the tests); the Files tree shows each design's parts under it, also a single one, in their colours (a click opens the design, hover marks the part in the view, <kbd>F2</kbd> renames it); *New design*; the *Assemblies* group and `assemblies/` go. The bundled examples in `designs/`: the single-part bracket, plate and pump body, and `snap_box.py`, the box with its snap-fit lid as one design, drawn closed, sizes in `params.py`. Agent: `list_parts` names each design's parts, `load_part(path, part)` loads one part of a design. Breaking, as decided: nothing is migrated | Projects use `designs/`; the examples show several parts |
-| **5** | **Export per part and per design** | Right-click a part (the parts list, the Files tree, the view): that part as drawn. Right-click a design or the top bar's *Export*: STEP as one assembly with labelled parts, STL one file per part (a zip when downloading). `export_part` takes a part name | The export rules above work |
+| **5** (done) | **Export per part and per design** | Right-click a part (the parts list, the Files tree, a face or edge in the view: its part's section, with Rename and Hide too): that part as drawn, into `exports/<design>/`. Right-click a design or the top bar's *Export*: STEP as one assembly with labelled parts (`exports/<design>.step`), STL one file per part (`exports/<design>/<part>.stl`); no downloads, the message says where. Agent: `export_part` takes a part name | The export rules above work |
 | **6** | **Import** (08b) | *Insert part*: parts of other designs (linked) and STEP files copied into `imports/`; assembly STEP as one part or one per body. May split in two: other designs first, then STEP | Parts from elsewhere can be inserted and built on |
 | **7** | **Mate syntax** (design) | The brainstorm *Open* asks for, written into this doc: how a mate reads, how it names the geometry on each part, its values | The syntax is agreed |
 | **8+** | **Mates** (08c), then **dragging** (08d) | Each likely two or three steps: caad's helpers with placing after the run (kernel, view) → the mate dialog (<kbd>M</kbd>) and the Fastened mate written when drawing on a part → dragging within the free directions, fix and release | Parts move as the walk-through describes |

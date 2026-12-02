@@ -1,7 +1,7 @@
 # CAAD — Project structure
 
 **Date:** 2026-11-25
-**Status:** Built (2026-11-25). [08 — Parts and mates](08-parts-and-mates.md) changes it: `parts/` became `designs/` (files with one or more parts, built 2026-12-02); still to come, an `imports/` folder for STEP files, and exports per design and part. The sections below describe 07a as built, with `designs/` for `parts/`
+**Status:** Built (2026-11-25). [08 — Parts and mates](08-parts-and-mates.md) changes it: `parts/` became `designs/` (files with one or more parts, built 2026-12-02); exports per design and part (built 2026-12-02, doc 08 *Export*); still to come, an `imports/` folder for STEP files. The sections below describe 07a as built, with `designs/` for `parts/`
 **Part of:** [04 — Roadmap](04-roadmap.md), phase 1 ("Project structure and project browser"); follows [06 — Sketches](06-sketches.md)
 
 ## Problem
@@ -84,7 +84,7 @@ The README describes this. A `caad` package on PyPI (with PlaneGCS for re-solvin
 
 ## Export
 
-STEP and STL from the page: *⇩ Export* writes `exports/<part>.step` / `.stl` into the open part's project, where the browser lists it (a click downloads it); a part in no project downloads directly. The examples keep exports in memory like their other edits. It exports the whole part, all features, even when the view is rolled back (verified: a STEP file read back has the part's exact volume). An `export_part` agent tool does the same. This is the roadmap's *Export* item; it lands here because it needs the `exports/` folder. 3MF (build123d's `Mesher` is available in the page) can follow when printing needs it.
+STEP and STL from the page: *⇩ Export* writes into the open design's project `exports/`, where the browser lists it (a click downloads it); per part and per design since doc 08 (*Export*: `exports/<design>.step`, `exports/<design>/<part>.stl`), and a design in no project exports next to it. The examples keep exports in memory like their other edits. It exports the whole part, all features, even when the view is rolled back (verified: a STEP file read back has the part's exact volume). An `export_part` agent tool does the same. This is the roadmap's *Export* item; it lands here because it needs the `exports/` folder. 3MF (build123d's `Mesher` is available in the page) can follow when printing needs it.
 
 ## Phases
 

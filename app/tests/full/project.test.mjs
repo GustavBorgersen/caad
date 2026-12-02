@@ -88,23 +88,24 @@ step("a design imports the project's shared parameters; an edit to params.py reb
   await app.shot("project-1-browser.png");
 });
 
-step("export: STEP and STL into the project's exports/, listed under Exports", async () => {
+step("export: the design's STEP as exports/<design>.step, its STL per part in exports/<design>/, listed under Exports", async () => {
   await clickFile("caad-examples/designs/bracket.py");
-  await page.evaluate(() => { window.caad.state.upto = 1; }); // rolled back: the export is still the whole part
-  for (const fmt of ["step", "stl"]) {
+  await page.evaluate(() => { window.caad.state.upto = 1; }); // rolled back: the export is still the whole design
+  for (const [fmt, out] of [["step", "bracket.step"], ["stl", "bracket/bracket.stl"]]) {
     await page.click('#commands [data-command="export"]');
     await menuItem("", fmt.toUpperCase());
-    await page.waitForFunction((f) => window.caad.state.files.some((x) => x.path === `caad-examples/exports/bracket.${f}`), { timeout: 60_000 }, fmt);
+    await page.waitForFunction((f) => window.caad.state.files.some((x) => x.path === `caad-examples/exports/${f}`), { timeout: 60_000 }, out);
   }
   const exp = await page.evaluate(async () => {
     const ws = window.caad.state.workspace;
     const head = async (p) => new TextDecoder().decode((await (await ws.blob(p)).arrayBuffer()).slice(0, 24));
-    return { step: await head("caad-examples/exports/bracket.step"), stl: await head("caad-examples/exports/bracket.stl"),
+    return { step: await head("caad-examples/exports/bracket.step"), stl: await head("caad-examples/exports/bracket/bracket.stl"),
       size: (await ws.blob("caad-examples/exports/bracket.step")).size, status: window.caad.lastMessage() };
   });
-  check(exp.step.startsWith("ISO-10303-21;") && exp.size > 10_000 && /^STL Exported/.test(exp.stl), "exported bracket.step and bracket.stl", exp);
-  check(/Exported caad-examples\/exports\/bracket\.stl \(\d+ kB\)Download/.test(exp.status), "the message says where, with Download", exp.status);
-  check((await tree()).join().includes("group:Exports,export:bracket.step,export:bracket.stl"), "listed under Exports", await tree());
+  check(exp.step.startsWith("ISO-10303-21;") && exp.size > 10_000 && /^STL Exported/.test(exp.stl), "exported bracket.step and bracket/bracket.stl", exp);
+  check(/^Exported caad-examples\/exports\/bracket\/bracket\.stl \(\d+ kB\) · the examples keep it in this page: click it under Exports to download$/.test(exp.status),
+    "the message says where; no Download button", exp.status);
+  check((await tree()).join().includes("group:Exports,export:bracket.step,export:bracket/bracket.stl"), "listed under Exports", await tree());
 });
 
 step("New project: a docked dialog; a folder with a pyproject.toml, params.py and designs/design.py; a new design goes into it", async () => {

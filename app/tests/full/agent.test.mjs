@@ -124,7 +124,11 @@ async function run() {
     r = await call("edit_feature", { feature: 0, changes: { amount: "3" } });
     check(r.isError && /plain code|no argument|isn't there/.test(r.text), "edit_feature refuses what isn't a feature with arguments", r.text);
     r = await call("export_part", { format: "step", path: "caad-examples/designs/bracket.py" });
-    check(/^Exported caad-examples\/exports\/bracket\.step: STEP, \d+ kB; the whole part/.test(r.text), "export_part", r.text);
+    check(/^Exported caad-examples\/exports\/bracket\.step: STEP, \d+ kB; the whole design in one file, each part named/.test(r.text), "export_part", r.text);
+    r = await call("export_part", { format: "stl", path: "caad-examples/designs/snap_box.py", part: "lid" });
+    check(/^Exported caad-examples\/exports\/snap_box\/lid\.stl: STL, \d+ kB; the part lid as drawn/.test(r.text), "export_part with a part", r.text);
+    r = await call("export_part", { format: "stl" });
+    check(/^Exported caad-examples\/exports\/snap_box\/box\.stl, caad-examples\/exports\/snap_box\/lid\.stl: STL, \d+ kB; one file per part/.test(r.text), "a design's STL: one file per part", r.text);
     r = await call("open_part", { path: "caad-examples/designs/bracket.py", rollback: 1 });
     check(r.text.includes("rolled-back"), "open_part with rollback", r.text);
   });
