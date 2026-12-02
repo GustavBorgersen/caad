@@ -7,6 +7,7 @@ failing feature, and tessellates the result per face and edge for the 3D view.
 import ast
 import enum
 import inspect
+import json
 import math
 import re
 import sys
@@ -369,6 +370,9 @@ def _feature_info(stmt, src, planes=()):
     if plane:
         name, parts = plane
         return {"tier": "type", "kind": "plane", "name": name, "label": lambda pending: _plane_label(name, parts)}
+    imported = _import_label(stmt, src)
+    if imported:
+        return {"tier": "code", "kind": "import", "label": lambda pending: imported}
     hole = _hole_parts(stmt)
     if isinstance(stmt, ast.With) and not hole:
         item = stmt.items[0]
@@ -1086,24 +1090,25 @@ def _create(kind, params):
     return [f"{kind}({', '.join(args)})"]
 
 
-def _ensure_import(src, module, name):
-    """Source with `from module import name`: added to the file's `from module import …` line if it has one,
-    else as a new line after the file's first imports."""
+def _ensure_import(src, module, name, asname=None):
+    """Source with `from module import name` (`as asname`): added to the file's `from module import …` line if it has
+    one, else as a new line after the file's imports."""
     tree = ast.parse(src)
     for n in ast.walk(tree):
-        if isinstance(n, ast.ImportFrom) and n.module == module and any(a.name in (name, "*") for a in n.names):
+        if isinstance(n, ast.ImportFrom) and n.module == module and any((a.name == name and a.asname == asname) or a.name == "*" for a in n.names):
             return src
+    item = f"{name} as {asname}" if asname else name
     line = next((n for n in tree.body if isinstance(n, ast.ImportFrom) and n.module == module and n.lineno == n.end_lineno), None)
     if line is not None:
         t = _Text(src)
-        names = ", ".join([ast.get_source_segment(src, a) for a in line.names] + [name])
+        names = ", ".join([ast.get_source_segment(src, a) for a in line.names] + [item])
         return src[:t.start(line)] + f"from {module} import {names}" + src[t.end(line):]
     imports = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
     lines = src.splitlines(True)
     at = imports[-1].end_lineno if imports else 0
     if at and not lines[at - 1].endswith("\n"):
         lines[at - 1] += "\n"
-    lines.insert(at, f"from {module} import {name}\n")
+    lines.insert(at, f"from {module} import {item}\n")
     return "".join(lines)
 
 
@@ -1115,7 +1120,8 @@ def _drills_away(src, after, sketch, filename="part.py"):
         from build123d import Plane
         ns = {"__name__": "__caad__", "__file__": filename}
         upto = None if after is None else after
-        exec(compile(_truncate(src, filename, upto), filename, "exec"), ns)
+        with _InProject():
+            exec(compile(_truncate(src, filename, upto), filename, "exec"), ns)
         part = ns[_insert_target(ast.parse(src), after)[2]].part
         plane = Plane(caad.points(ns[sketch])[0])
         step = 0.01
@@ -1178,6 +1184,12 @@ def insert_feature(src, after, kind, params):
         lines = [f"{name} = {_plane_expr({**parts, 'base': base})}"]
     else:
         lines = _create(kind, params)
+    return {**_place(src, after, lines), "name": name}
+
+
+def _place(src, after, lines):
+    """Source with the statement `lines` as a new feature after feature `after` (None: at the end, -1: first), in the
+    part of the feature it follows: {src, index}."""
     t = _Text(src)
     block, pos, _ = _insert_target(ast.parse(src), after)
     first = block.body[0]
@@ -1204,7 +1216,7 @@ def insert_feature(src, after, kind, params):
             text += "\n"
     if a == len(src) and src and not src.endswith("\n"):
         text = "\n" + text
-    return {"src": _ensure_caad_imports(src[:a] + text + src[b:]), "index": index, "name": name}
+    return {"src": _ensure_caad_imports(src[:a] + text + src[b:]), "index": index}
 
 
 def delete_feature(src, index):
@@ -1230,7 +1242,7 @@ def delete_feature(src, index):
         out = src[:a] + t.lines[stmt.lineno - 1][:stmt.col_offset] + "pass\n" + src[b:]
     else:
         out = src[:a] + src[b:]
-    return _tidy_part(out, f["part"])
+    return _drop_design_imports(_tidy_part(out, f["part"]), {n.id for n in ast.walk(stmt) if isinstance(n, ast.Name)})
 
 
 def _block_lines(lines, block):
@@ -1387,6 +1399,248 @@ def rename_feature(src, index, name, old=None):
 
 # --- Sketch editor: constrained sketches read into a model and edited as code (docs/06-sketches.md) ---
 
+# --- Import (docs/08): parts of other designs and STEP files, each inserted as a part of its own --------------
+
+_STEP_FILE = re.compile(r"\.(step|stp)$", re.IGNORECASE)
+
+
+def _import_label(stmt, src):
+    """The timeline label of an `insert(...)` feature, or None for other statements: "Import · lid from snap_box"
+    for a part of another design, "Import · motor.step" or "Import · shaft from gearbox.step" for a STEP file."""
+    if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Name)
+            and stmt.value.func.id == "insert"):
+        return None
+    arg = stmt.value.args[0] if stmt.value.args else None
+    const = lambda n: n.value if isinstance(n, ast.Constant) else None  # noqa: E731
+    if isinstance(arg, ast.Attribute) and arg.attr == "part" and isinstance(arg.value, ast.Name):
+        local = arg.value.id
+        for n in ast.parse(src).body:
+            if isinstance(n, ast.ImportFrom) and n.module:
+                for a in n.names:
+                    if (a.asname or a.name) == local:
+                        return f"Import · {a.name} from {n.module.rsplit('.', 1)[-1]}"
+        return f"Import · {local}"
+    if isinstance(arg, ast.Call) and _call_name(arg) in ("import_step", "step_body") and arg.args and isinstance(const(arg.args[0]), str):
+        file = const(arg.args[0]).rsplit("/", 1)[-1]
+        if _call_name(arg) == "step_body" and len(arg.args) > 1:
+            body = const(arg.args[1])
+            return f"Import · {body if isinstance(body, str) else f'body {body}'} from {file}"
+        return f"Import · {file}"
+    seg = " ".join((ast.get_source_segment(src, arg) or "").split()) if arg is not None else ""
+    label = f"Import · {seg}" if seg else "Import"
+    return label if len(label) <= MAX_LABEL else label[: MAX_LABEL - 1] + "…"
+
+
+def _is_free(tree, name):
+    try:
+        _check_new_name(tree, name)
+        return True
+    except ValueError:
+        return False
+
+
+def _numbered(tree, base):
+    """The first free `<base>1`, `<base>2`, … in the file (`<base>_1` when the base ends in a digit)."""
+    sep = "_" if base[-1:].isdigit() else ""
+    return next(f"{base}{sep}{i}" for i in range(1, 10000) if _is_free(tree, f"{base}{sep}{i}"))
+
+
+def _py_name(text, fallback="part"):
+    """A Python name made from a file name or a STEP label: `NEMA 17-motor` → `nema_17_motor`."""
+    import keyword
+    name = re.sub(r"\W+", "_", str(text)).strip("_").lower() or fallback
+    if name[0].isdigit():
+        name = f"{fallback}_{name}"
+    return name + "_" if keyword.iskeyword(name) else name
+
+
+def _module_of(path):
+    """A file's module name, from its path in the project: designs/snap_box.py → designs.snap_box."""
+    return path.removesuffix(".py").replace("/", ".")
+
+
+def _imported_modules(tree, modules):
+    """The modules among `modules` a file imports (`from designs.box import lid`, `from designs import box`, `import designs.box`)."""
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            if n.module in modules:
+                out.add(n.module)
+            out |= {f"{n.module}.{a.name}" for a in n.names if f"{n.module}.{a.name}" in modules}
+        elif isinstance(n, ast.Import):
+            out |= {a.name for a in n.names if a.name in modules}
+    return out
+
+
+def import_choices(src, path):
+    """What *Insert part* offers the design at `path` (its path in the project; `src` its text as edited), from the
+    project's files in the kernel (docs/08, Import): {"designs": [{path, module, name, parts, loop}], "steps": [path]}.
+    `designs` are the project's other designs with parts. `loop` says why one can't be inserted here, else None: it
+    imports this design, directly or through others, so inserting it would import this design into itself.
+    `steps` are the STEP files in the project's imports/ folder."""
+    files = _project_files()
+    trees = {}
+    for rel, text in files.items():
+        if rel.endswith(".py"):
+            try:
+                trees[_module_of(rel)] = (rel, ast.parse(src if rel == path else text))
+            except SyntaxError:
+                trees[_module_of(rel)] = (rel, None)
+    me = _module_of(path)
+    graph = {m: _imported_modules(t, trees) if t else set() for m, (_, t) in trees.items()}
+
+    def route(start):
+        """The imports from `start` to this design ([start, …, me]), or None."""
+        seen, todo = {start}, [[start]]
+        while todo:
+            way = todo.pop(0)
+            for m in sorted(graph.get(way[-1], ())):
+                if m == me:
+                    return way + [m]
+                if m not in seen:
+                    seen.add(m)
+                    todo.append(way + [m])
+        return None
+
+    out = []
+    for m, (rel, tree) in sorted(trees.items(), key=lambda kv: kv[1][0]):
+        if m == me or tree is None:
+            continue
+        parts = [n for _, n, new in _part_blocks(tree) if new and n]
+        if not parts:
+            continue
+        way = route(m)
+        loop = None
+        if way:
+            via = [x.rsplit(".", 1)[-1] for x in way[1:-1]]
+            loop = "it imports this design" + (f" (through {', '.join(via)})" if via else "")
+        out.append({"path": rel, "module": m, "name": m.rsplit(".", 1)[-1], "parts": parts, "loop": loop})
+    steps = sorted(rel for rel in files if rel.startswith("imports/") and _STEP_FILE.search(rel))
+    return {"designs": out, "steps": steps}
+
+
+def step_bodies(path):
+    """The bodies of a STEP file of the project (its path there: imports/motor.step), for *Insert part*: [] when it
+    is one body, else each body's key for caad's step_body(): its label when that tells it apart, else its number."""
+    from build123d import import_step
+    with _InProject():
+        shape = import_step(path)
+    bodies = list(getattr(shape, "children", None) or ())
+    if len(bodies) < 2:
+        return []
+    labels = [b.label for b in bodies]
+    return [label if label and labels.count(label) == 1 else i for i, label in enumerate(labels)]
+
+
+def _import_part(src, module, part):
+    """Source importing part `part` of design `module`, and the name it has here: an existing import of it is used;
+    a part whose name is taken in this file is imported `as <design>_<part>`."""
+    tree = ast.parse(src)
+    for n in tree.body:
+        if isinstance(n, ast.ImportFrom) and n.module == module:
+            for a in n.names:
+                if a.name == part:
+                    return src, a.asname or a.name
+    local = part
+    if not _is_free(tree, part):
+        alias = _py_name(f"{module.rsplit('.', 1)[-1]}_{part}")
+        local = alias if _is_free(tree, alias) else _numbered(tree, alias)
+    return _ensure_import(src, module, part, None if local == part else local), local
+
+
+def insert_import(src, after, source):
+    """Source with an imported part in a new block at the rollback bar (after feature `after`; None: at the end, -1:
+    first), named after its source: `lid1`, `motor1` (docs/08, Import). `source` is {"module", "part"} for a part of
+    another design of the project (`from designs.box import lid` + `insert(lid.part)`: linked, it follows changes
+    there), or {"step": its path in the project, "bodies": [...]} for a STEP file in imports/: without bodies the whole
+    file as one part (`insert(import_step(path))`), else one part per body (`insert(step_body(path, "shaft"))`).
+    Returns {src, index, names}: the first new feature and the new parts' names."""
+    tree = ast.parse(src)
+    if not _part_blocks(tree):
+        raise ValueError("This file has no `with BuildPart()` block to add to.")
+    source = dict(source)
+    after = after if isinstance(after, int) else None  # JS null arrives as JsNull
+    if source.get("module"):
+        module, part = str(source["module"]), str(source["part"])
+        src, local = _import_part(src, module, part)
+        items = [(part, f"insert({local}.part)")]
+    elif source.get("step"):
+        path = str(source["step"])
+        stem = _py_name(path.rsplit("/", 1)[-1].rsplit(".", 1)[0])
+        bodies = list(source.get("bodies") or [])
+        if bodies:
+            src = _ensure_import(src, "caad", "step_body")
+            items = [(_py_name(b) if isinstance(b, str) else f"{stem}_body{b}", f"insert(step_body({json.dumps(path)}, {json.dumps(b)}))")
+                     for b in bodies]
+        else:
+            items = [(stem, f"insert(import_step({json.dumps(path)}))")]
+    else:
+        raise ValueError("Insert what? A part of another design ({module, part}) or a STEP file ({step}).")
+    first, names = None, []
+    for base, line in items:
+        name = _numbered(ast.parse(src), base)
+        placed = _place(src, after, [line])
+        try:
+            src = _move_to_part(placed["src"], placed["index"], placed["index"], name, True)
+            names.append(name)
+        except _WouldEmpty:  # the design's only part was empty: the import is its first feature
+            src = placed["src"]
+            names.append(analyze(src)["features"][placed["index"]]["part"])
+        first = placed["index"] if first is None else first
+        after = placed["index"]
+    return {"src": src, "index": first, "names": names}
+
+
+def rename_imports(src, module, old, name):
+    """Another design's source after part `old` of design `module` was renamed to `name` (docs/08, Names): its
+    `from module import old` follows. Where it uses the name `old` itself, those uses become `name` when that is
+    free in the file, else it imports `name as old`; an alias (`import old as box_lid`) stays. Unchanged when the
+    file doesn't import that part."""
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return src
+    hits = [a for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module == module for a in n.names if a.name == old]
+    if not hits:
+        return src
+    t = _Text(src)
+    edits, follow = set(), False
+    for a in hits:
+        if a.asname:
+            text = f"{name} as {a.asname}"
+        elif _is_free(tree, name):
+            text, follow = name, True
+        else:
+            text = f"{name} as {old}"
+        edits.add((t.start(a), t.end(a), text))
+    if follow:
+        edits |= {(t.start(n), t.end(n), name) for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == old}
+    out = src
+    for a, b, text in sorted(edits, reverse=True):
+        out = out[:a] + text + out[b:]
+    return out
+
+
+def _drop_design_imports(src, names):
+    """Source without the imports of other designs' parts among `names` that nothing uses any more: after deleting
+    an Import feature, its `from designs.box import lid` goes too."""
+    tree = ast.parse(src)
+    used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    project = {_module_of(rel) for rel in _project_files() if rel.endswith(".py")}
+    lines = src.splitlines(True)
+    for n in sorted((n for n in tree.body if isinstance(n, ast.ImportFrom) and n.module and not n.level
+                     and (n.module in project or n.module.startswith("designs."))), key=lambda n: -n.lineno):
+        keep = [a for a in n.names if (a.asname or a.name) not in names or (a.asname or a.name) in used]
+        if len(keep) == len(n.names):
+            continue
+        a, b = n.lineno - 1, n.end_lineno
+        if keep:
+            lines[a:b] = [f"from {n.module} import " + ", ".join(ast.get_source_segment(src, x) for x in keep) + "\n"]
+        else:
+            del lines[a:b]
+    return "".join(lines)
+
+
 _DIMENSIONS = ("distance", "hdistance", "vdistance", "length", "radius", "diameter", "angle")
 _NAME_PREFIX = {"point": "p", "line": "line", "polyline": "line", "circle": "circle", "arc": "arc",
                 "rectangle": "rect", "polygon": "poly", "project": "ref", "fillet": "fillet", "mirror": "mirror",
@@ -1412,7 +1666,8 @@ def sketch_open(src, index, filename="part.py"):
     face the sketch is on) and return the sketch's model (see _sketch_model)."""
     stmt, _, _ = _constrained_block(src, index)
     ns = {"__name__": "__caad__", "__file__": filename}
-    exec(compile(_truncate(src, filename, index - 1), filename, "exec"), ns)
+    with _InProject():
+        exec(compile(_truncate(src, filename, index - 1), filename, "exec"), ns)
     globals()["_sketch_session"] = {"env": ns, "filename": filename}
     model = _sketch_model(src, index)
     model["plane"] = ast.get_source_segment(src, stmt.items[0].context_expr.args[0]) if stmt.items[0].context_expr.args else "Plane.XY"
@@ -2002,7 +2257,8 @@ def sketch_convert(src, index, filename="part.py"):
     if any(isinstance(n, ast.With) and _call_name(n.items[0].context_expr) == "Constrained" for n in stmt.body):
         raise ValueError("This sketch is already constrained.")
     ns = {"__name__": "__caad__", "__file__": filename}
-    exec(compile(_truncate(src, filename, index - 1), filename, "exec"), ns)
+    with _InProject():
+        exec(compile(_truncate(src, filename, index - 1), filename, "exec"), ns)
     value = lambda node: float(eval(compile(ast.Expression(node), filename, "eval"), ns))  # noqa: E731
     text = lambda node: ast.get_source_segment(src, node)  # noqa: E731
     refuse = lambda node, why="": ValueError(  # noqa: E731
@@ -2220,25 +2476,35 @@ def sketch_action(src, index, actions):
 _PROJECT_DIR = "/project"  # the open part's project: its .py files, importable from its parts (docs/07)
 
 
+def _file_data(v):
+    """A project file's content as sent by the page: text (.py) or bytes (STEP files arrive as a memoryview)."""
+    if isinstance(v, str):
+        return v
+    return v.to_bytes() if hasattr(v, "to_bytes") else bytes(v)
+
+
 def set_project(files):
-    """The open part's project, as {path in the project: source} for its .py files: parts import shared code from
-    it (`from params import wall`), with the project's folder as the import root, like `python -m`."""
+    """The open part's project, as {path in the project: content}: its .py files' text, which parts import shared code
+    and other designs from (`from params import wall`) with the project's folder as the import root, like
+    `python -m`; and the bytes of its imports/ STEP files (docs/08, Import). Designs run in the project's folder,
+    so `import_step("imports/motor.step")` finds them, as it does outside CAAD."""
     import os
     import shutil
     shutil.rmtree(_PROJECT_DIR, ignore_errors=True)
     os.makedirs(_PROJECT_DIR, exist_ok=True)
-    for rel, text in dict(files).items():
+    for rel, data in dict(files).items():
         path = os.path.join(_PROJECT_DIR, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            f.write(text)
+        data = _file_data(data)
+        with open(path, "w" if isinstance(data, str) else "wb") as f:
+            f.write(data)
     if _PROJECT_DIR not in sys.path:
         sys.path.insert(0, _PROJECT_DIR)
     _forget_project_modules()
 
 
 def _project_files():
-    """The project's current files in the kernel, as {path in project: source}."""
+    """The project's current files in the kernel, as {path in project: content}: text for .py files, else bytes."""
     import os
     out = {}
     if not os.path.isdir(_PROJECT_DIR):
@@ -2247,9 +2513,29 @@ def _project_files():
         for name in names:
             path = os.path.join(root, name)
             rel = os.path.relpath(path, _PROJECT_DIR).replace("\\", "/")
-            with open(path) as f:
+            with open(path, "r" if name.endswith(".py") else "rb") as f:
                 out[rel] = f.read()
     return out
+
+
+class _InProject:
+    """`with _InProject():` runs design code in the project's folder, as `python -m` from it would, so relative
+    paths (`import_step("imports/motor.step")`) work; the working folder is put back after."""
+
+    def __enter__(self):
+        import os
+        self.cwd = os.getcwd()
+        if os.path.isdir(_PROJECT_DIR):
+            os.chdir(_PROJECT_DIR)
+        return self
+
+    def __exit__(self, *exc):
+        import os
+        try:
+            os.chdir(self.cwd)
+        except OSError:
+            pass
+        return False
 
 
 def _forget_project_modules():
@@ -2372,7 +2658,8 @@ def run(src, filename="part.py", upto=None):
         caad.solves.clear()
     _forget_project_modules()  # shared code may have changed
     try:
-        exec(compile(_truncate(src, filename, last), filename, "exec"), ns)
+        with _InProject():
+            exec(compile(_truncate(src, filename, last), filename, "exec"), ns)
     except Exception as e:  # noqa: BLE001 - any error in user code is reported, not raised
         line = _error_line(e, filename)
         fi = next((f["index"] for f in feats if line and f["line"] <= line <= f["end"]), None)
@@ -2414,7 +2701,7 @@ class _ProjectSwap:
     open part's project back. Nothing is swapped when `files` is None or already the project's files."""
 
     def __init__(self, files):
-        self.files = None if files is None else dict(files)
+        self.files = None if files is None else {k: _file_data(v) for k, v in dict(files).items()}
         self.saved = None
 
     def __enter__(self):
@@ -2461,7 +2748,8 @@ def _build_part(src, filename):
     import linecache
     linecache.cache[filename] = (len(src), None, src.splitlines(True), filename)
     _forget_project_modules()
-    exec(compile(src, filename, "exec"), ns)
+    with _InProject():
+        exec(compile(src, filename, "exec"), ns)
     names = [name for _, name, new in _part_blocks(ast.parse(src)) if new and name]
     shapes = {n: ns[n].part for n in names if isinstance(ns.get(n), BuildPart) and ns[n].part is not None}
     if not names and _last_part(ns) is not None:
@@ -3016,7 +3304,8 @@ def snippet(code, parts=None):
         tree = ast.parse(code, "<snippet>")
         last = tree.body.pop() if tree.body and isinstance(tree.body[-1], ast.Expr) else None
         with contextlib.redirect_stdout(out):
-            exec(compile(tree, "<snippet>", "exec"), env)
+            with _InProject():
+                exec(compile(tree, "<snippet>", "exec"), env)
             if last is not None:
                 value = eval(compile(ast.Expression(last.value), "<snippet>", "eval"), env)
     except Exception as e:  # noqa: BLE001
@@ -3036,7 +3325,8 @@ def render_snippet(code, parts=None, section=None, region=None):
         tree = ast.parse(code, "<snippet>")
         last = tree.body.pop() if tree.body and isinstance(tree.body[-1], ast.Expr) else None
         with contextlib.redirect_stdout(out):
-            exec(compile(tree, "<snippet>", "exec"), env)
+            with _InProject():
+                exec(compile(tree, "<snippet>", "exec"), env)
             value = eval(compile(ast.Expression(last.value), "<snippet>", "eval"), env) if last is not None else None
     except Exception as e:  # noqa: BLE001
         line = _error_line(e, "<snippet>")

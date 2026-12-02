@@ -407,6 +407,22 @@ for z in (0, 1, 2, 3, 4):                            # lift the lid off: its rid
 - **Look at it**: `render` with a `snippet` of the placed parts, and a `section` through the joint.
 - Selectors work on loaded parts as on any shape: `load_part("box/designs/box.py", "lid").faces().sort_by(Axis.Z)[0]`.
 
+## Importing parts and STEP files
+
+A design can use a part of another design of its project, or a STEP file, as a part of its own: a block with one `insert(...)`, shown in the timeline as "Import · lid from snap_box" or "Import · motor.step". The user does this with **Insert part** (<kbd>I</kbd>, or *Insert into …* on a part or file in the Files tree); it is added at the rollback bar as a new block, named `<part>1`, `<part>2`, … (renameable like any part).
+
+- **A part of another design** is linked: `from designs.snap_box import lid` at the top, then `with BuildPart() as lid1:` / `    insert(lid.part)`. A change to `snap_box.py` shows in every design that imports it. When the name is taken in the file, it is imported with an alias: `from designs.snap_box import lid as snap_box_lid`.
+- Never import a design that imports this one (directly or through others): Python can't run an import loop. *Insert part* greys those designs out with the reason.
+- **A STEP file** lives in the project's `imports/` folder (files from the user's computer are copied there): `insert(import_step("imports/motor.step"))`, a path from the project's folder, where designs run. An assembly can be one part, or one part per body: `insert(step_body("imports/motor.step", "rotor"))` with a body's label, or its number from 0 when labels aren't unique (`from caad import step_body`). A STEP file is a solid without features: it can't be edited, only moved and used.
+- Add features to an imported part like to any other (`with lid1:`, a hole, a fillet); the original design doesn't change.
+- Deleting the import feature removes the block, and the import line when nothing else uses it. Renaming a part also renames it in the project's designs that import it.
+- In a snippet, a design's parts are importable as in a design:
+
+```python snippet
+from designs.snap_box import lid
+print("lid:", round(lid.part.volume), "mm³")
+```
+
 ## Common mistakes
 
 - **Fillet fails**: radius too big for the adjacent faces, or the edges were already changed by a cut. Try a smaller radius, fillet earlier in the timeline, or select fewer edges.

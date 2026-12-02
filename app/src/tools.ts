@@ -146,7 +146,7 @@ export function makeTools(app: App): Record<string, ToolHandler> {
     async list_parts() {
       needProject();
       const { projects, loose } = app.index();
-      const kinds = { design: "Designs (files with one or more parts)", shared: "Shared code (importable by the project's designs)", export: "Exports", print: "Print" } as const;
+      const kinds = { design: "Designs (files with one or more parts)", shared: "Shared code (importable by the project's designs)", import: "Imports (STEP files a design can insert)", export: "Exports", print: "Print" } as const;
       const line = (f: ProjectFile) => {
         const parts = f.kind !== "design" ? [] : f.path === app.path() ? partNames(app.source()) : f.parts ?? [];
         return `${f.path}${parts.length ? `  (${parts.length === 1 ? "part" : "parts"}: ${parts.join(", ")})` : ""}`;

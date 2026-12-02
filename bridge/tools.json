@@ -6,7 +6,7 @@
   },
   {
     "name": "build123d_guide",
-    "description": "CAAD's guide: how to work in CAAD with these tools, modelling guidelines (design intent, feature order, 3D printing defaults, fits), part file conventions, build123d (sketches, operations, selectors), checking your work with snippets and renders, several parts that fit together, and common mistakes. Read it all (topic 'all') before your first change; without a topic it returns the table of contents.",
+    "description": "CAAD's guide: how to work in CAAD with these tools, modelling guidelines (design intent, feature order, 3D printing defaults, fits), part file conventions, build123d (sketches, operations, selectors), checking your work with snippets and renders, several parts that fit together, importing parts of other designs and STEP files, and common mistakes. Read it all (topic 'all') before your first change; without a topic it returns the table of contents.",
     "inputSchema": {
       "type": "object",
       "properties": { "topic": { "type": "string", "description": "Section name from the table of contents, or 'all'" } }
@@ -32,7 +32,7 @@
   },
   {
     "name": "list_parts",
-    "description": "The open folder's CAAD projects and their files by kind: designs (files with one or more parts, each listed with its parts), shared code (importable by the project's designs, e.g. params.py), exports; and build123d files in no project. Shows where new designs go (<project>/designs/).",
+    "description": "The open folder's CAAD projects and their files by kind: designs (files with one or more parts, each listed with its parts), shared code (importable by the project's designs, e.g. params.py), imports (STEP files in imports/ a design can insert), exports; and build123d files in no project. Shows where new designs go (<project>/designs/).",
     "inputSchema": { "type": "object", "properties": {} }
   },
   {

@@ -1,6 +1,6 @@
 // The folder you open is a workspace: a local folder (File System Access API: Chrome, Edge, Brave with its flag on) or the bundled
 // examples (in memory, so the site works without opening anything). Projects are folders in it with a
-// pyproject.toml that has a [tool.caad] table; each has designs/, imports/, exports/, print/ (docs/07, docs/08).
+// pyproject.toml that has a [tool.caad] table; each has designs/, imports/ (STEP files to insert), exports/, print/ (docs/07, docs/08).
 
 export interface Workspace {
   readonly name: string;
@@ -11,7 +11,7 @@ export interface Workspace {
   /** The file as it is on disk, for downloads (exports). */
   blob(path: string): Promise<Blob>;
   write(path: string, text: string): Promise<void>;
-  /** A binary file (exports). */
+  /** A binary file (exports, STEP files copied into imports/). */
   writeBytes(path: string, data: Uint8Array): Promise<void>;
   /** Last-modified time, used to notice edits from outside (the agent, another editor). */
   modified(path: string): Promise<number>;
@@ -31,7 +31,7 @@ export interface Workspace {
 export type Snapshot = { path: string; files: { path: string; data: Uint8Array }[] };
 
 export type ScannedFile = { path: string; text?: string };
-export type FileKind = "design" | "shared" | "export" | "print";
+export type FileKind = "design" | "shared" | "import" | "export" | "print";
 /** A design (docs/08) has `parts`: the names of its `with BuildPart() as <name>:` blocks, in file order. */
 export type ProjectFile = { path: string; kind: FileKind; parts?: string[] };
 export type ProjectInfo = { root: string; name: string; files: ProjectFile[] };
@@ -42,6 +42,7 @@ const SKIP = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", "d
 const MAX_DEPTH = 6;
 const EXPORTS = /\.(step|stp|stl|3mf)$/i;
 const PRINT = /\.(gcode|bgcode)$/i;
+export const STEP = /\.(step|stp)$/i;
 const isProjectFile = (text: string) => /^\s*\[tool\.caad\]/m.test(text);
 const usesBuild123d = (text: string) => /^\s*(from build123d import|import build123d)/m.test(text);
 const hasPart = (text: string) => /^\s*with\s+BuildPart\s*\(/m.test(text);
@@ -63,7 +64,8 @@ export function indexWorkspace(files: ScannedFile[], workspaceName: string): Wor
       const text = f.text ?? "";
       if (root === undefined) kind = usesBuild123d(text) && hasPart(text) ? "design" : null;
       else kind = hasPart(text) ? "design" : "shared";
-    } else if (EXPORTS.test(f.path)) kind = "export";
+    } else if (STEP.test(f.path) && root !== undefined && rel.startsWith("imports/")) kind = "import";
+    else if (EXPORTS.test(f.path)) kind = "export";
     else if (PRINT.test(f.path) || rel.startsWith("print/")) kind = root === undefined ? null : "print";
     if (!kind) continue;
     const pf: ProjectFile = kind === "design" ? { path: f.path, kind, parts: partNames(f.text ?? "") } : { path: f.path, kind };

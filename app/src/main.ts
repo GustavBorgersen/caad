@@ -7,9 +7,9 @@ import { FeatureDialog } from "./feature-dialog";
 import { FilesPanel, PY_NAME } from "./files";
 import { History } from "./history";
 import { icon } from "./icons";
-import { Kernel, type BuildResult, type ExportResult, type Feature, type Kind, type SelectInfo } from "./kernel";
+import { Kernel, type BuildResult, type ExportResult, type Feature, type ImportChoices, type ImportSource, type Kind, type SelectInfo } from "./kernel";
 import { canOpenFolders, canReopen, examples, forgetFolder, indexWorkspace, openFolder, partNames, projectFile, projectOf, recentFolders, rememberFolder, reopen,
-  type Recent, type ScannedFile, type Workspace, type WorkspaceIndex } from "./project";
+  STEP, type Recent, type ScannedFile, type Workspace, type WorkspaceIndex } from "./project";
 import { RegionPicker } from "./regions";
 import { renderSelection } from "./selection";
 import { newPartSource, num } from "./sketch-code";
@@ -325,6 +325,8 @@ const files = new FilesPanel($("parts"), {
     const li = row();
     if (li) renamePart(part, li);
   },
+  insertTarget: (path) => insertTarget(path),
+  insert: (path, part) => insertFrom(path, part),
   hoverPart: (path, part) => viewer.hoverPart(path === state.path ? part : null),
 });
 
@@ -372,17 +374,20 @@ async function switchWorkspace(c: { recent?: Recent; examples?: true; pick?: tru
   } catch (e) { if ((e as Error).name !== "AbortError") say(String((e as Error).message ?? e), true); }
 }
 
-/** The open part's project's .py files go into the kernel, so parts can import shared code. */
+/** The open part's project's .py files go into the kernel, so parts can import shared code and other designs, and its imports/ STEP files (docs/08, Import). */
 async function syncProject(path: string) {
   const ws = state.workspace;
   const project = projectOf(state.index, path);
-  const files: Record<string, string> = {};
+  const files: Record<string, string | Uint8Array> = {};
   state.watched = new Map();
   if (ws && project) {
     for (const f of state.files) {
-      if (!f.path.endsWith(".py") || (project.root && !f.path.startsWith(project.root + "/"))) continue;
+      if (project.root && !f.path.startsWith(project.root + "/")) continue;
+      const rel = project.root ? f.path.slice(project.root.length + 1) : f.path;
+      const step = STEP.test(f.path) && rel.startsWith("imports/");
+      if (!f.path.endsWith(".py") && !step) continue;
       try {
-        files[project.root ? f.path.slice(project.root.length + 1) : f.path] = await ws.read(f.path);
+        files[rel] = step ? new Uint8Array(await (await ws.blob(f.path)).arrayBuffer()) : await ws.read(f.path);
         if (f.path !== path) state.watched.set(f.path, await ws.modified(f.path));
       } catch { /* removed since the scan */ }
     }
@@ -793,8 +798,135 @@ async function renamePart(part: string, row?: HTMLElement) {
   catch (e) { say((e as Error).message.replace(/^\w*Error: /, ""), true); return; }
   const hidden = state.hidden.get(state.path);
   if (hidden?.delete(part)) hidden.add(name); // a hidden part stays hidden under its new name
+  const others = await renameImports(part, name);
   await applyCode(state.path, src, `Renamed ${part} to ${name}`);
-  message(`Renamed ${part} to ${name}`, { action: "Undo", run: () => undo() });
+  const also = others.length ? ` · also where ${others.map((o) => designName(o.path)).join(", ")} ${others.length === 1 ? "imports" : "import"} it` : "";
+  message(`Renamed ${part} to ${name}${also}`, { action: "Undo", run: async () => {
+    for (const o of others) await state.workspace?.write(o.path, o.before);
+    if (others.length && state.path) await syncProject(state.path);
+    await undo();
+  } });
+}
+
+// --- Insert part (docs/08, Import) ------------------------------------------------------------------------------
+
+/** A file's path in its project (the kernel's paths), and a design's module name. */
+const inProject = (path: string) => { const root = projectOf(state.index, path)?.root; return root ? path.slice(root.length + 1) : path; };
+const moduleOf = (path: string) => inProject(path).replace(/\.py$/, "").replace(/\//g, ".");
+const designName = (path: string) => path.split("/").pop()!.replace(/\.py$/, "");
+
+/** The open design's name, when a part of the design at `path` or the STEP file at `path` can be inserted into it: in its project, not itself. */
+function insertTarget(path: string): string | null {
+  const open = state.path;
+  if (!open || path === open || !hasPart()) return null;
+  const project = projectOf(state.index, open);
+  if (!project || projectOf(state.index, path)?.root !== project.root) return null;
+  return designName(open);
+}
+
+/** The Insert part list: the project's other designs' parts (those that import this design greyed out, with why), the STEP files in imports/, and one from your computer. */
+async function insertCommand(anchor?: HTMLElement) {
+  if (!hasPart() || !state.path) return;
+  if (!projectOf(state.index, state.path)) { say("Insert part works in a project: make this folder a project first (the Files tab).", true); return; }
+  if (!(await kernel.whenReady(1000))) { say("The CAD kernel is still loading."); return; }
+  let c: ImportChoices;
+  try { c = await kernel.importChoices(editor.text, inProject(state.path)); }
+  catch (e) { say((e as Error).message, true); return; }
+  const at = anchor ?? { x: innerWidth / 2, y: 70 };
+  const parts: MenuItem[] = c.designs.flatMap((d) => d.parts.map((p): MenuItem => ({ label: p, icon: "part", disabled: !!d.loop,
+    meta: d.loop ? `${d.name}: ${d.loop}` : d.name, run: () => insertSource({ module: d.module, part: p }, `${p} from ${d.name}`) })));
+  menu(at, [
+    { header: "Parts of other designs · linked", items: parts.length ? parts : [{ label: "No other designs in this project", disabled: true, run: () => {} }] },
+    { header: "STEP files in imports/", items: [
+      ...c.steps.map((s): MenuItem => ({ label: s.slice("imports/".length), icon: "fileBox", run: () => insertStep(s, at) })),
+      { label: "From your computer…", icon: "folderOpen", meta: "copied into imports/", run: () => pickStep(at) },
+    ] },
+  ], { className: "insert-menu" });
+}
+
+/** Insert from the Files tree: a part of another design (refused when that design imports this one), or a STEP file. */
+async function insertFrom(path: string, part?: string) {
+  if (!state.path || !insertTarget(path)) return;
+  if (!(await kernel.whenReady(1000))) { say("The CAD kernel is still loading."); return; }
+  if (!part) { insertStep(inProject(path), { x: innerWidth / 2, y: 70 }); return; }
+  let c: ImportChoices;
+  try { c = await kernel.importChoices(editor.text, inProject(state.path)); }
+  catch (e) { say((e as Error).message, true); return; }
+  const d = c.designs.find((x) => x.module === moduleOf(path));
+  if (d?.loop) { say(`${part} can't be inserted into ${designName(state.path)}: ${d.name} ${d.loop.replace(/^it /, "")}, so this design would import itself.`, true); return; }
+  insertSource({ module: moduleOf(path), part }, `${part} from ${designName(path)}`);
+}
+
+/** A STEP file of imports/ (its path in the project): an assembly asks for one part, or one part per body. */
+async function insertStep(file: string, at: { x: number; y: number } | HTMLElement) {
+  let bodies: (string | number)[];
+  try { bodies = await kernel.stepBodies(file); }
+  catch (e) { say(`Couldn't read ${file}: ${(e as Error).message}`, true); return; }
+  const name = file.split("/").pop()!;
+  if (bodies.length < 2) { insertSource({ step: file }, name); return; }
+  const list = bodies.map((b) => typeof b === "number" ? `body ${b}` : b).join(", ");
+  menu(at, [{ header: `${name} has ${bodies.length} bodies`, items: [
+    { label: "One part", icon: "part", meta: "the whole file", run: () => insertSource({ step: file }, name) },
+    { label: "One part per body", icon: "part", meta: list, run: () => insertSource({ step: file, bodies }, `${bodies.length} bodies of ${name}`) },
+  ] }]);
+}
+
+/** A STEP file from your computer, copied into the project's imports/ (it stays self-contained and versioned), then inserted. */
+function pickStep(at: { x: number; y: number } | HTMLElement) {
+  const ws = state.workspace, path = state.path;
+  const project = path ? projectOf(state.index, path) : undefined;
+  if (!ws || !path || !project) return;
+  const input = Object.assign(document.createElement("input"), { type: "file", accept: ".step,.stp" });
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    const name = file.name.replace(/[^\w.-]+/g, "_");
+    if (!STEP.test(name)) { say(`${file.name} isn't a STEP file (.step or .stp).`, true); return; }
+    const to = `${project.root ? `${project.root}/` : ""}imports/${name}`;
+    if (await ws.exists(to)) {
+      const ok = await ask($("ask-panel"), { title: `Replace imports/${name}?`, icon: "import", ok: "Replace",
+        text: `The project already has imports/${name}. Replacing it updates every design that uses it.` });
+      if (!ok) return;
+    }
+    await ws.writeBytes(to, new Uint8Array(await file.arrayBuffer()));
+    await refreshBrowser();
+    await syncProject(path);
+    insertStep(inProject(to), at);
+  };
+  input.click();
+}
+
+/** Add the import at the rollback bar, as new parts (docs/08): the bar moves past them, Undo in the message. */
+async function insertSource(source: ImportSource, what: string) {
+  if (!state.path || featureDialog.open || sketcher.active) return;
+  const last = (state.result?.timeline?.features ?? []).length - 1;
+  const after = state.upto != null && state.upto < last ? state.upto : null;
+  let r;
+  try { r = await kernel.insertImport(editor.text, after, source); }
+  catch (e) { say((e as Error).message.replace(/^\w*Error: /, ""), true); return; }
+  const uptoBefore = state.upto;
+  if (after !== null) state.upto = after + r.names.length;
+  await applyCode(state.path, r.src, `Inserted ${what}`, false, uptoBefore);
+  const linked = "module" in source ? ` · linked: changes to ${source.module.split(".").pop()} show here` : "";
+  message(`Inserted ${what} as ${r.names.join(", ")}${linked}`, { action: "Undo", run: () => undo() });
+}
+
+/** After renaming a part: the project's other designs that import it follow (docs/08, Names). Returns what they were, for Undo. */
+async function renameImports(part: string, name: string): Promise<{ path: string; before: string }[]> {
+  const ws = state.workspace, path = state.path;
+  const project = path ? projectOf(state.index, path) : undefined;
+  if (!ws || !path || !project) return [];
+  const out: { path: string; before: string }[] = [];
+  for (const f of project.files) {
+    if (f.kind !== "design" || f.path === path) continue;
+    const before = await ws.read(f.path).catch(() => null);
+    if (before === null || !before.includes(part)) continue;
+    let after: string;
+    try { after = await kernel.renameImports(before, moduleOf(path), part, name); } catch { continue; }
+    if (after !== before) { await ws.write(f.path, after); out.push({ path: f.path, before }); }
+  }
+  if (out.length) await syncProject(path);
+  return out;
 }
 
 function partMenu(part: string, at: { x: number; y: number }) {
@@ -1062,6 +1194,11 @@ register(...PART.map(([kind, label, key, title]): Command => ({
   id: kind, label, key, title, mode: "part", toolbar: "main", icon: kind, enabled: hasPart,
   run: (anchor) => (kind === "sketch" ? sketchCommand(anchor) : addFeature(kind)),
 })));
+register({
+  id: "insert", label: "Insert part", icon: "import", key: "i", mode: "part", toolbar: "more",
+  title: "A part of another design (linked) or a STEP file, as a part of its own, at the rollback bar",
+  enabled: hasPart, run: (anchor) => insertCommand(anchor),
+});
 register({
   id: "export", label: "Export", icon: "download", mode: "part", toolbar: "more", title: "STEP or STL, into the project's exports/",
   enabled: hasPart,

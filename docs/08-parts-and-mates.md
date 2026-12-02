@@ -1,7 +1,7 @@
 # CAAD — Parts and mates
 
 **Date:** 2026-11-28
-**Status:** Agreed in a discussion (the workflow first, then checked in the kernel); naming, the `designs/` folder, export and import added the same day; the build order split into pull-request-sized steps 2026-12-01 (see *Build order*); steps 1 (several parts in the kernel and the view) and 2 (parts in the Timeline tab) built 2026-12-01, 3 (making parts in the GUI), 4 (the designs folder and new examples) and 5 (export per part and per design) 2026-12-02
+**Status:** Agreed in a discussion (the workflow first, then checked in the kernel); naming, the `designs/` folder, export and import added the same day; the build order split into pull-request-sized steps 2026-12-01 (see *Build order*); steps 1 (several parts in the kernel and the view) and 2 (parts in the Timeline tab) built 2026-12-01, 3 (making parts in the GUI), 4 (the designs folder and new examples) and 5 (export per part and per design) 2026-12-02, 6 (import) 2026-12-03
 **Part of:** [04 — Roadmap](04-roadmap.md), phase 2 ("Parts and mates"), which replaces the separate *part studio* and *assembly* phases; builds on [05 — Feature model](05-feature-model.md) and [09 — Design goals](09-design-and-workflow.md)
 
 ## Problem
@@ -155,13 +155,13 @@ Export is a context-menu command (plus the top bar's *Export*, which acts on the
 ```python
 from designs.gearbox import shaft              # with the other imports at the top
 
-with BuildPart() as motor:                     # Import: imports/nema17.step
+with BuildPart() as motor:
     insert(import_step("imports/nema17.step"))
     with BuildSketch(motor.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:
         Circle(2.5)
     extrude(sk1.sketch, amount=-8, mode=Mode.SUBTRACT)   # built on it
 
-with BuildPart() as shaft1:                    # Import: shaft from gearbox
+with BuildPart() as shaft1:
     insert(shaft.part)
 ```
 
@@ -175,9 +175,12 @@ with BuildPart() as shaft1:                    # Import: shaft from gearbox
   - the STEP files in `imports/`;
   - *From your computer…*, which copies a STEP file into `imports/`.
 
-  It adds a new part block at the rollback bar, named after the source (`shaft1`, `nema17`) and free (rule 4) until it is mated. The same command is in the context menu of a part or STEP file in the Files tree: *Insert into <open design>*. Several instances are several blocks.
+  It adds a new part block at the rollback bar (splitting the block there, as a new part does in step 3), named after the source with a number (`shaft1`, `nema171`, then `shaft2`: <kbd>F2</kbd> renames it) and free (rule 4) until it is mated. The block carries no comment: the timeline reads the import from the code (*Import · shaft from gearbox*, *Import · nema17.step*). The same command is in the context menu of a part or STEP file in the Files tree: *Insert into <open design>*. Several instances are several blocks, with one import line.
+- **Names**: when the part's name is already taken in the design, it is imported under an alias, `from designs.gearbox import shaft as gearbox_shaft`. Deleting the import feature removes the block, and the import line when nothing else uses it. Renaming a part renames it in the designs that import it: the imported name, and the uses too unless the new name is taken there (then `import new as old`).
+- **No import loops**: a design that imports the open one, directly or through others, can't be inserted (Python can't run the loop). *Insert part* shows those designs greyed out, with why.
+- Designs run in their project's folder, so `import_step("imports/nema17.step")` finds the file; the page sends the project's `imports/` STEP files to the kernel with its Python files.
 - **An imported design's mates stay in that design.** `insert(shaft.part)` brings the part as drawn in its own design, and you mate it here. caad's helpers record each mate with the design it was written in, so importing a design never places parts in the importing one.
-- **Assembly STEP files** keep their parts as labelled children (verified: a box and lid exported as one STEP read back as `Compound` children `box` and `lid`). Inserting one asks: *one part*, or *one part per body*, the parts named from the STEP's labels.
+- **Assembly STEP files** keep their parts as labelled children (verified: a box and lid exported as one STEP read back as `Compound` children `box` and `lid`). Inserting one asks: *one part*, or *one part per body*, the parts named from the STEP's labels. One body is `insert(step_body("imports/motor.step", "rotor"))` (`caad.step_body`: by its label, or its number from 0 when labels aren't unique).
 
 ## The agent
 
@@ -245,7 +248,7 @@ In the page's kernel (build123d 0.13 in Node, as the tests boot it):
 | **3** (done) | **Making parts in the GUI** | The *Part* field in Extrude and Revolve (also when editing: changing it moves the feature, with its sketch when only it uses that sketch): *New part* with a name (prefilled `partN`, typed names made into Python names) writes a new block, or one of the design's parts writes `with <part>:` when it isn't the current block, splitting the block at the feature if needed; new features land in the right block at the rollback bar. The Fastened mate for a part drawn on another comes with the mates (step 8+). Agent: `edit_feature` with `part` / `new_part`, the guide | The box and lid can be modelled in one file from the GUI alone |
 | **4** (done) | **The designs folder and new examples** | `parts/` → `designs/` (`project.ts`, `files.ts`, doc 07, CLAUDE.md, the guide, the tests); the Files tree shows each design's parts under it, also a single one, in their colours (a click opens the design, hover marks the part in the view, <kbd>F2</kbd> renames it); *New design*; the *Assemblies* group and `assemblies/` go. The bundled examples in `designs/`: the single-part bracket, plate and pump body, and `snap_box.py`, the box with its snap-fit lid as one design, drawn closed, sizes in `params.py`. Agent: `list_parts` names each design's parts, `load_part(path, part)` loads one part of a design. Breaking, as decided: nothing is migrated | Projects use `designs/`; the examples show several parts |
 | **5** (done) | **Export per part and per design** | Right-click a part (the parts list, the Files tree, a face or edge in the view: its part's section, with Rename and Hide too): that part as drawn, into `exports/<design>/`. Right-click a design or the top bar's *Export*: STEP as one assembly with labelled parts (`exports/<design>.step`), STL one file per part (`exports/<design>/<part>.stl`); no downloads, the message says where. Agent: `export_part` takes a part name | The export rules above work |
-| **6** | **Import** (08b) | *Insert part*: parts of other designs (linked) and STEP files copied into `imports/`; assembly STEP as one part or one per body. May split in two: other designs first, then STEP | Parts from elsewhere can be inserted and built on |
+| **6** (done) | **Import** (08b) | *Insert part* (<kbd>I</kbd>, the Files tree's *Insert into …*): parts of other designs (linked, aliased on a name clash, loops greyed out) and STEP files copied into `imports/`; assembly STEP as one part or one per body (`caad.step_body`); new blocks `<part>N` at the rollback bar; deleting an import drops its import line, renaming a part follows into importing designs. Agent: the guide's *Importing parts and STEP files*, `list_parts` lists imports | Parts from elsewhere can be inserted and built on |
 | **7** | **Mate syntax** (design) | The brainstorm *Open* asks for, written into this doc: how a mate reads, how it names the geometry on each part, its values | The syntax is agreed |
 | **8+** | **Mates** (08c), then **dragging** (08d) | Each likely two or three steps: caad's helpers with placing after the run (kernel, view) → the mate dialog (<kbd>M</kbd>) and the Fastened mate written when drawing on a part → dragging within the free directions, fix and release | Parts move as the walk-through describes |
 

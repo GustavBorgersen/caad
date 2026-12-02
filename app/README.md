@@ -26,7 +26,7 @@ The first start takes about a minute while the CAD kernel loads (see `../docs/02
 | `src/kernel.worker.ts` / `src/kernel.ts` | Pyodide + lean build123d in a worker; client that keeps only the latest request |
 | `kernel-lock.json`, `scripts/kernel-*.mjs` | The kernel's Python runtime, served from the site itself (`public/kernel/`, git-ignored), never from a CDN or PyPI: Pyodide's core from the `pyodide` npm package plus the wheels in the lock, checked by sha256. The Vite plugin fetches them before dev and build; `node scripts/kernel-lock.mjs` re-resolves the lock after a version change |
 | `public/caad_kernel.py` | Timeline from the code, rollback, errors per feature, per-face/edge mesh; reading and patching features |
-| `public/caad.py` / `src/gcs-solve.ts` | Constrained sketches (`from caad import Constrained`), solved by PlaneGCS (WebAssembly, called from Python); `points(sk1)` and `axis(sk1, line1)` for holes and revolve axes |
+| `public/caad.py` / `src/gcs-solve.ts` | Constrained sketches (`from caad import Constrained`), solved by PlaneGCS (WebAssembly, called from Python); `points(sk1)` and `axis(sk1, line1)` for holes and revolve axes; `step_body(path, body)` for one body of an assembly STEP |
 | `src/viewer.ts` | three.js view, Z up, face/edge picking and highlighting, outlines of unused sketches |
 | `src/editor.ts` | CodeMirror code panel with error, feature and agent line marks; code colours from the tokens |
 | `src/timeline.ts` | Timeline tab with the rollback bar: names as the code writes them, the agent's and errors' marks; double-click edits a feature, right-click for more; new features (the top bar's commands) go at the bar |
