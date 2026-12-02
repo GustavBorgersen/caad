@@ -183,5 +183,10 @@ with BuildPart() as part2:
   await page.waitForFunction(() => window.caad.state.result?.timeline?.parts?.[0]?.empty && !window.caad.kernel.buildInflight, { timeout: 60_000 });
   const row = await page.$eval('#part-list li.part[data-part="part1"]', (li) => ({ empty: li.classList.contains("empty-part"), note: li.querySelector(".empty-note")?.textContent }));
   check(row.empty && row.note === "no solid", "part1 greyed, 'no solid'", row);
+  await page.focus('#timeline li.feature[data-index="0"]');
+  await page.keyboard.press("Delete");
+  await page.waitForFunction(() => window.caad.state.result?.timeline?.parts?.map((p) => p.name).join() === "part2" && !window.caad.kernel.buildInflight, { timeout: 60_000 });
+  const left = await page.evaluate(() => window.caad.editor.text);
+  check(left === "from build123d import *\n\nwith BuildPart() as part2:\n    Box(5, 5, 5)\n" && /part1 had nothing left and is gone/.test(await app.message()), "deleting its sketch removes part1, no pass", [left, await app.message()]);
   await app.shot("parts-no-solid.png");
 });

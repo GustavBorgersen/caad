@@ -713,11 +713,11 @@ async function removeFeature(f: Feature) {
   const label = f.name ?? f.label;
   const before = state.result?.timeline;
   const r = await applyCode(state.path, src, `${label} deleted`, false, uptoBefore);
-  // A part left with only sketches or planes that other parts use is removed, those moved to their first use (docs/08).
+  // A part left with nothing, or only sketches or planes that other parts use, is removed, those moved to their first use (docs/08).
   const gone = (before?.parts ?? []).filter((p) => p.name && r?.timeline && !r.timeline.parts.some((q) => q.name === p.name));
   const moved = (before?.features ?? []).filter((g) => g.name && gone.some((p) => p.name === g.part))
-    .map((g) => `${g.name} moved to ${r?.timeline?.features.find((h) => h.name === g.name)?.part}`);
-  message(`${label} deleted${gone.length ? `; ${gone.map((p) => p.name).join(", ")} had no solid left and is gone${moved.length ? `; ${moved.join(", ")}` : ""}` : ""}`,
+    .flatMap((g) => r?.timeline?.features.filter((h) => h.name === g.name).map((h) => `${g.name} moved to ${h.part}`) ?? []);
+  message(`${label} deleted${gone.length ? `; ${gone.map((p) => p.name).join(", ")}${moved.length ? ` had no solid left and is gone; ${moved.join(", ")}` : " had nothing left and is gone"}` : ""}`,
     { action: "Undo", run: () => undo() });
 }
 

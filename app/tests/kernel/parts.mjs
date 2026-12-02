@@ -132,7 +132,7 @@ describe("several parts: editing features in any block", () => {
 
   test("delete and rename in a later block", () => {
     const del = call("delete_feature", design, 5);
-    check(del.endsWith("with box:\n    pass\n") && run(del).ok, "deleting the only feature of `with box:` leaves a pass", del.slice(-40));
+    check(!del.includes("pass") && (del.match(/^with box:/gm) ?? []).length === 0 && call("analyze", del).features.length === 5 && run(del).ok, "deleting the only feature of `with box:` removes the block", del.slice(-80));
     const ren = call("rename_feature", design, 2, "rim");
     check(ren.includes("as rim:") && ren.includes("extrude(rim.sketch") && ren.includes("points(rim)") && run(ren).ok, "renaming the lid's sketch renames its uses");
   });
@@ -295,5 +295,14 @@ with BuildPart() as part2:
     const r = run(out);
     check(r.ok && r.timeline.parts[0].empty === true && !r.timeline.parts[1].empty && parts(r).join() === "part2", "part1 is empty: no mesh", r.timeline.parts);
     check(run(shared, 0).timeline.parts[0].empty === true && !run(shared, 1).timeline.parts[0].empty, "rolled back to its sketch: no solid yet");
+  });
+
+  test("deleting the last feature of a part: the part goes; an emptied `with part:` goes; the only part keeps `pass`", () => {
+    const two = `from build123d import *\n\nwith BuildPart() as part1:\n    Box(5, 5, 5)\n\nwith BuildPart() as part2:\n    with BuildSketch(mode=Mode.PRIVATE) as sk2:\n        Circle(3)\n\nwith part1:\n    fillet(part1.edges(), 1)\n`;
+    check(call("delete_feature", two, 1) === `from build123d import *\n\nwith BuildPart() as part1:\n    Box(5, 5, 5)\n\nwith part1:\n    fillet(part1.edges(), 1)\n`, "part2 had only its sketch: gone");
+    check(call("delete_feature", two, 2) === `from build123d import *\n\nwith BuildPart() as part1:\n    Box(5, 5, 5)\n\nwith BuildPart() as part2:\n    with BuildSketch(mode=Mode.PRIVATE) as sk2:\n        Circle(3)\n`, "the emptied `with part1:` goes, no pass");
+    const used = two.replace("fillet(part1.edges(), 1)", "fillet(part2.edges(), 1)");
+    check(call("delete_feature", used, 1).includes("with BuildPart() as part2:\n    pass\n"), "kept while its name is used");
+    check(call("delete_feature", "from build123d import *\n\nwith BuildPart() as part:\n    Box(1, 1, 1)\n", 0).endsWith("with BuildPart() as part:\n    pass\n"), "the only part keeps pass");
   });
 });
