@@ -1,7 +1,7 @@
 # CAAD — Project structure
 
 **Date:** 2026-11-25
-**Status:** Built (2026-11-25). [08 — Parts and mates](08-parts-and-mates.md) changes it: `parts/` became `designs/` (files with one or more parts, built 2026-12-02); exports per design and part (built 2026-12-02, doc 08 *Export*); still to come, an `imports/` folder for STEP files. The sections below describe 07a as built, with `designs/` for `parts/`
+**Status:** Built (2026-11-25). [08 — Parts and mates](08-parts-and-mates.md) changes it: `parts/` became `designs/` (files with one or more parts, built 2026-12-02); exports per design and part (built 2026-12-02, doc 08 *Export*); the `imports/` folder for STEP files (built 2026-12-03, doc 08 *Import*: the Files tree's *Imports* group, designs run in their project's folder). The sections below describe 07a as built, with `designs/` for `parts/`
 **Part of:** [04 — Roadmap](04-roadmap.md), phase 1 ("Project structure and project browser"); follows [06 — Sketches](06-sketches.md)
 
 ## Problem

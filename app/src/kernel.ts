@@ -61,6 +61,12 @@ export type FeatureDetail = {
 };
 
 export type Value = { value?: string; error?: string };
+/** A part of another design of the project, or a STEP file in its imports/ (whole, or some of its bodies). */
+export type ImportSource = { module: string; part: string } | { step: string; bodies?: (string | number)[] };
+export type ImportChoices = {
+  designs: { path: string; module: string; name: string; parts: string[]; loop?: string }[];
+  steps: string[];
+};
 
 /** A constrained sketch as the sketch editor sees it (caad_kernel.py: _sketch_model; Python's None arrives as undefined). */
 export type SketchEntity = {
@@ -299,9 +305,32 @@ export class Kernel {
     return (await this.call<{ value: string }>("sketch_convert", [src, index])).value;
   }
 
-  /** The open part's project: {path in the project: source} of its .py files, importable from its parts. */
-  setProject(files: Record<string, string>): Promise<unknown> {
+  /**
+   * The open part's project: {path in the project: content}, the text of its .py files (importable from its parts) and
+   * the bytes of its imports/ STEP files. Designs run in the project's folder, so `import_step("imports/x.step")` works.
+   */
+  setProject(files: Record<string, string | Uint8Array>): Promise<unknown> {
     return this.call("set_project", [files]);
+  }
+
+  /** What *Insert part* offers the design at `path` (its path in the project): the other designs' parts, each design with why it can't be inserted (an import loop), and the STEP files in imports/ (docs/08). */
+  importChoices(src: string, path: string): Promise<ImportChoices> {
+    return this.call("import_choices", [src, path]);
+  }
+
+  /** A STEP file's bodies (its path in the project), each by its label or number: [] when it is one body. */
+  async stepBodies(path: string): Promise<(string | number)[]> {
+    return (await this.call<{ value: (string | number)[] }>("step_bodies", [path])).value;
+  }
+
+  /** Source with an imported part (or one per STEP body) in new blocks after feature `after` (null: at the end, -1: first); `names` are the new parts. */
+  insertImport(src: string, after: number | null, source: ImportSource): Promise<{ src: string; index: number; names: string[] }> {
+    return this.call("insert_import", [src, after, source]);
+  }
+
+  /** Another design's source after part `old` of design `module` was renamed to `name`: its import of the part follows. */
+  async renameImports(src: string, module: string, old: string, name: string): Promise<string> {
+    return (await this.call<{ value: string }>("rename_imports", [src, module, old, name])).value;
   }
 
   /**

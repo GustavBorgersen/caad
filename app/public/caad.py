@@ -25,7 +25,7 @@ import math
 import sys
 import warnings
 
-__all__ = ["Constrained", "axis", "flip", "points", "regions"]
+__all__ = ["Constrained", "axis", "flip", "points", "regions", "step_body"]
 
 TOLERANCE = 1e-3  # stored geometry is rounded to 0.001 mm
 solves = []  # per solved sketch: {"line", "dof", "solver", "message"}; CAAD shows it in the timeline
@@ -690,6 +690,26 @@ def flip(plane, x=False, y=False):
     xd = -plane.x_dir if x else plane.x_dir
     yd = -plane.y_dir if y else plane.y_dir
     return Plane(origin=plane.origin, x_dir=xd, z_dir=xd.cross(yd))
+
+
+def step_body(path, body):
+    """One body of an assembly STEP file, to insert as a part of its own (docs/08, Import):
+    `insert(step_body("imports/gearbox.step", "shaft"))`. `body` is the body's label, as the program that wrote the
+    file named it, or its number from 0 when the labels don't tell the bodies apart. A file of one body is
+    `import_step(path)`. The path is relative to the project's folder, which designs run in."""
+    from build123d import import_step
+    bodies = list(import_step(path).children)
+    labels = [c.label for c in bodies]
+    if isinstance(body, int) and not isinstance(body, bool):
+        if not 0 <= body < len(bodies):
+            raise ValueError(f"{path} has {len(bodies)} bodies (0 to {len(bodies) - 1}), not {body}.")
+        found = bodies[body]
+    elif body in labels:
+        found = bodies[labels.index(body)]
+    else:
+        raise ValueError(f"{path} has no body {body!r}; its bodies: " + (", ".join(repr(x) for x in labels) or "none"))
+    found.parent = None  # out of the file's assembly: a part of its own
+    return found
 
 
 def regions(sketch, *at):

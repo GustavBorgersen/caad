@@ -36,14 +36,19 @@ export type FilesHost = {
   parts: (path: string, scanned: string[]) => string[];
   /** Rename a part of a design in its tree row (opens the design first). */
   renamePart: (path: string, part: string, row: () => HTMLElement | null) => void;
+  /** The open design's name when a part of the design at `path`, or the STEP file at `path`, can be inserted into it (same project, not itself), else null. */
+  insertTarget: (path: string) => string | null;
+  /** Insert a part of another design, or a STEP file of imports/, into the open design (docs/08, Import). */
+  insert: (path: string, part?: string) => void;
   /** Mark a part of the open design in the view (null: none). */
   hoverPart: (path: string, part: string | null) => void;
 };
 
 const KINDS: [FileKind | "config", string, string][] = [
-  ["design", "Designs", "designs/"], ["shared", "Shared code", ""], ["export", "Exports", "exports/"], ["print", "Print", "print/"],
+  ["design", "Designs", "designs/"], ["shared", "Shared code", ""], ["import", "Imports", "imports/"], ["export", "Exports", "exports/"], ["print", "Print", "print/"],
 ];
-const ICON: Record<string, IconName> = { design: "part", shared: "fileCode", export: "fileDown", print: "fileDown", config: "fileCog" };
+const ICON: Record<string, IconName> = { design: "part", shared: "fileCode", import: "fileBox", export: "fileDown", print: "fileDown", config: "fileCog" };
+const BINARY = new Set(["import", "export", "print"]); // a click downloads them
 export const PY_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const FOLDER_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 const dirOf = (path: string) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
@@ -142,7 +147,7 @@ export class FilesPanel {
         const path = li.dataset.path;
         if (!path) return;
         if (li.dataset.part) li.focus();
-        if (li.dataset.kind === "export" || li.dataset.kind === "print") this.host.download(path);
+        if (BINARY.has(li.dataset.kind ?? "")) this.host.download(path);
         else this.host.open(path);
       };
       li.oncontextmenu = (e) => { e.preventDefault(); li.focus(); this.contextMenu(li, { x: e.clientX, y: e.clientY }); };
@@ -186,8 +191,10 @@ export class FilesPanel {
     const path = li.dataset.path;
     if (path && li.dataset.part) {
       const part = li.dataset.part;
+      const into = this.host.insertTarget(path);
       menu(at, [{ header: `${part} · part of ${baseOf(path)}`, items: [
         { label: "Open", icon: "part", run: () => this.host.open(path) },
+        ...(into ? [{ label: `Insert into ${into}`, icon: "import", meta: "linked", run: () => this.host.insert(path, part) } satisfies MenuItem] : []),
         { label: "Export STEP", icon: "download", meta: "this part", run: () => this.host.exportPart(path, "step", part) },
         { label: "Export STL", icon: "download", meta: "this part", run: () => this.host.exportPart(path, "stl", part) },
         "-",
@@ -196,7 +203,9 @@ export class FilesPanel {
     } else if (path) {
       const kind = li.dataset.kind!;
       const items: MenuItem[] = [];
-      if (kind === "export" || kind === "print") items.push({ label: "Download", icon: "download", run: () => this.host.download(path) });
+      const into = kind === "import" ? this.host.insertTarget(path) : null;
+      if (into) items.push({ label: `Insert into ${into}`, icon: "import", run: () => this.host.insert(path) });
+      if (BINARY.has(kind)) items.push({ label: "Download", icon: "download", run: () => this.host.download(path) });
       else items.push({ label: "Open", icon: kind === "design" ? "part" : "code", run: () => this.host.open(path) });
       if (kind === "design") items.push({ label: "Export STEP", icon: "download", meta: "one assembly", run: () => this.host.exportPart(path, "step") }, { label: "Export STL", icon: "download", meta: "one file per part", run: () => this.host.exportPart(path, "stl") });
       items.push("-");

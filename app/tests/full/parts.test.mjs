@@ -1,5 +1,8 @@
 // Several parts in one file in the page (docs/08, phase 2 step 1): each part in its own colour, the timeline across
 // part blocks, rolling back across them, and selecting a part's faces with that part's selectors.
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after } from "node:test";
 import { check } from "../common.mjs";
 import { openApp, steps } from "../ui/env.mjs";
@@ -234,4 +237,53 @@ with BuildPart() as part2:
   const left = await page.evaluate(() => window.caad.editor.text);
   check(left === "from build123d import *\n\nwith BuildPart() as part2:\n    Box(5, 5, 5)\n" && /part1 had nothing left and is gone/.test(await app.message()), "deleting its sketch removes part1, no pass", [left, await app.message()]);
   await app.shot("parts-no-solid.png");
+});
+
+step("Insert part (step 6): the box's lid, linked, as lid1; a STEP file from the computer into imports/; renaming the lid follows", async () => {
+  const path = "caad-examples/designs/tray.py";
+  const pick = async (label, meta) => {
+    await page.waitForSelector(".menu button.it", { timeout: 30_000 });
+    const items = await page.$$eval(".menu button.it", (b) => b.map((x) => ({ l: x.querySelector(".l").textContent, m: x.querySelector(".meta")?.textContent ?? "", off: x.disabled })));
+    const i = items.findIndex((x) => x.l === label && (meta === undefined || x.m === meta));
+    check(i >= 0, `the menu has ${label}`, items);
+    await (await page.$$(".menu button.it"))[i].click(); // a real click: the file chooser needs one
+    return items;
+  };
+  await page.evaluate(async (p) => { await window.caad.openPart(p); }, path);
+  await page.waitForFunction((p) => window.caad.state.path === p && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, path);
+  await page.click('#commands [data-command="insert"]');
+  const items = await pick("lid", "box");
+  check(items.some((i) => i.l === "lid" && i.m === "box" && !i.off) && items.some((i) => i.l === "From your computer…"), "the box's parts and From your computer", items);
+  await page.waitForFunction(() => window.caad.state.result?.timeline?.parts?.map((p) => p.name).join() === "tray,lid_hinge,lid1" && !window.caad.kernel.buildInflight, { timeout: 60_000 });
+  let code = await page.evaluate(() => window.caad.editor.text);
+  check(code.includes("from designs.box import lid\n") && code.endsWith("with BuildPart() as lid1:\n    insert(lid.part)\n"), "the import and a block", code);
+  check(/^Inserted lid from box as lid1 · linked/.test(await app.message()), "the message", await app.message());
+  check(await page.$$eval("#timeline li.feature", (li) => li.some((x) => /Import · lid from box/.test(x.textContent))), "the timeline's Import row");
+
+  const stepText = await page.evaluate(async () => (await window.caad.state.workspace.blob("caad-examples/exports/box.step")).text());
+  const file = join(tmpdir(), "caad-box.step");
+  writeFileSync(file, stepText);
+  await page.click('#commands [data-command="insert"]');
+  const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 10_000 }), pick("From your computer…")]);
+  await chooser.accept([file]);
+  await page.waitForFunction(() => window.caad.state.files.some((f) => f.path === "caad-examples/imports/caad-box.step"), { timeout: 30_000 });
+  const asked = await pick("One part per body");
+  check(asked.map((i) => i.l).join() === "One part,One part per body" && asked[1].m === "box, lid", "an assembly: one part or one per body", asked);
+  await page.waitForFunction(() => window.caad.state.result?.timeline?.parts?.length === 5 && !window.caad.kernel.buildInflight, { timeout: 60_000 });
+  code = await page.evaluate(() => window.caad.editor.text);
+  check(/insert\(step_body\("imports\/caad-box\.step", "box"\)\)/.test(code) && (await page.evaluate(() => window.caad.state.result.ok)), "its bodies as parts, built", code);
+
+  await page.evaluate(async (p) => { await window.caad.openPart(p); }, PATH);
+  await page.waitForFunction((p) => window.caad.state.path === p && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, PATH);
+  await page.focus('#part-list li[data-part="lid"]');
+  await page.keyboard.press("F2");
+  await page.waitForSelector("#part-list li.editing input", { timeout: 5000 });
+  await page.keyboard.down("Control"); await page.keyboard.press("a"); await page.keyboard.up("Control");
+  await page.keyboard.type("cap");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => /Renamed lid to cap/.test(window.caad.lastMessage()), { timeout: 30_000 });
+  check(/also where tray imports it/.test(await app.message()), "the message names tray", await app.message());
+  const tray = await page.evaluate((p) => window.caad.state.workspace.read(p), path);
+  check(tray.includes("from designs.box import cap\n") && tray.includes("insert(cap.part)"), "tray imports cap now", tray);
+  await app.shot("parts-insert.png");
 });

@@ -2,7 +2,7 @@
 // rollback across blocks, one mesh with each part's faces and edges, selection by part, the feature tools
 // (insert, delete, rename, dialogs, holes, sketches, export) in any block, and moving an extrude or revolve to a part.
 import { describe, test } from "node:test";
-import { call, check, near, py, pyval, tryCall } from "./env.mjs";
+import { call, check, example, near, py, pyval, read, tryCall } from "./env.mjs";
 
 const design = `from build123d import *
 from caad import Constrained, points
@@ -317,5 +317,85 @@ with BuildPart() as part2:
     const used = two.replace("fillet(part1.edges(), 1)", "fillet(part2.edges(), 1)");
     check(call("delete_feature", used, 1).includes("with BuildPart() as part2:\n    pass\n"), "kept while its name is used");
     check(call("delete_feature", "from build123d import *\n\nwith BuildPart() as part:\n    Box(1, 1, 1)\n", 0).endsWith("with BuildPart() as part:\n    pass\n"), "the only part keeps pass");
+  });
+});
+
+describe("importing parts of other designs and STEP files (docs/08, Import)", () => {
+  py.runPython(`
+from build123d import *
+with BuildPart() as _a: Box(10, 10, 10)
+with BuildPart() as _b: Cylinder(3, 20)
+export_step(_a.part, "/tmp/one.step")
+_x = _a.part; _x.label = "Housing"
+_y = _b.part; _y.label = "shaft"
+export_step(Compound(children=[_x, _y]), "/tmp/asm.step")
+`);
+  const project = () => {
+    const files = { "params.py": read("examples/caad-examples/params.py"), "imports/asm.step": py.FS.readFile("/tmp/asm.step"), "imports/one.step": py.FS.readFile("/tmp/one.step") };
+    for (const f of ["bracket.py", "plate.py", "snap_box.py"]) files[`designs/${f}`] = example(f);
+    files["designs/stand.py"] = "from build123d import *\nfrom designs.plate import plate\n\nwith BuildPart() as stand:\n    insert(plate.part)\n";
+    call("set_project", files);
+    return files;
+  };
+  const imports = (r) => r.timeline.features.filter((f) => f.kind === "import").map((f) => f.label);
+
+  test("the choices: the other designs and their parts, those that import this one with why; the STEP files", () => {
+    const files = project();
+    try {
+      const c = call("import_choices", example("bracket.py"), "designs/bracket.py");
+      check(!c.designs.some((d) => d.module === "designs.bracket"), "not the design itself", c.designs);
+      const box = c.designs.find((d) => d.module === "designs.snap_box");
+      check(box && box.parts.includes("lid") && !box.loop, "snap_box's parts", box);
+      check(c.steps.join() === "imports/asm.step,imports/one.step", "the STEP files", c.steps);
+      const stand = call("import_choices", files["designs/plate.py"], "designs/plate.py").designs.find((d) => d.name === "stand");
+      check(/imports this design/.test(stand.loop ?? ""), "stand imports plate: a loop", stand);
+    } finally { call("set_project", {}); }
+  });
+
+  test("a part of another design: a new block <part>1 at the bar, imported once; it builds linked", () => {
+    project();
+    try {
+      let r = call("insert_import", example("bracket.py"), undefined, { module: "designs.snap_box", part: "lid" });
+      check(r.names.join() === "lid1" && r.src.includes("from designs.snap_box import lid\n") && r.src.includes("with BuildPart() as lid1:\n    insert(lid.part)"), "lid1", r.src);
+      r = call("insert_import", r.src, undefined, { module: "designs.snap_box", part: "lid" });
+      check(r.names.join() === "lid2" && r.src.split("from designs.snap_box import lid").length === 2, "lid2, the import line once", r.src);
+      const b = call("run", r.src, "designs/bracket.py");
+      check(b.ok && b.timeline.parts.map((p) => p.name).join() === "bracket,lid1,lid2", "three parts", b.error ?? b.timeline.parts);
+      check(imports(b).join() === "Import · lid from snap_box,Import · lid from snap_box", "timeline labels", imports(b));
+      const clash = call("insert_import", "from build123d import *\n\nwith BuildPart() as lid:\n    Box(1, 1, 1)\n", undefined, { module: "designs.snap_box", part: "lid" });
+      check(clash.src.includes("from designs.snap_box import lid as snap_box_lid") && clash.src.includes("insert(snap_box_lid.part)"), "a name clash: an alias", clash.src);
+    } finally { call("set_project", {}); }
+  });
+
+  test("a STEP file: one part, or one per body (by label); in the middle the block is split", () => {
+    project();
+    try {
+      check(JSON.stringify(call("step_bodies", "imports/asm.step")) === '["Housing","shaft"]' && call("step_bodies", "imports/one.step").length === 0, "the bodies");
+      const src = example("bracket.py");
+      const whole = call("insert_import", src, undefined, { step: "imports/one.step" });
+      const w = call("run", whole.src, "designs/bracket.py");
+      check(w.ok && whole.names.join() === "one1" && near(w.timeline.parts.length, 2) && imports(w).join() === "Import · one.step", "the whole file", w.error ?? imports(w));
+      const r = call("insert_import", src, 0, { step: "imports/asm.step", bodies: ["Housing", "shaft"] });
+      check(r.names.join() === "housing1,shaft1" && r.index === 1, "a part per body", r);
+      const b = call("run", r.src, "designs/bracket.py");
+      check(b.ok && b.timeline.parts.map((p) => p.name).join() === "bracket,housing1,shaft1" && /with bracket:/.test(r.src), "split around them", b.error ?? r.src);
+      check(imports(b).join() === "Import · Housing from asm.step,Import · shaft from asm.step", "labels", imports(b));
+      check(/step_body\("imports\/asm.step", "Housing"\)/.test(r.src), "step_body", r.src);
+    } finally { call("set_project", {}); }
+  });
+
+  test("deleting an import drops its import line; renaming follows into the importing design", () => {
+    project();
+    try {
+      const r = call("insert_import", example("bracket.py"), undefined, { module: "designs.snap_box", part: "lid" });
+      const out = call("delete_feature", r.src, r.index);
+      check(!out.includes("designs.snap_box") && !out.includes("lid1"), "import and block gone", out);
+      const renamed = call("rename_imports", r.src, "designs.snap_box", "lid", "cover");
+      check(renamed.includes("from designs.snap_box import cover\n") && renamed.includes("insert(cover.part)"), "uses renamed", renamed);
+      const taken = call("rename_imports", r.src.replace("import *\n", "import *\ncover = 1\n"), "designs.snap_box", "lid", "cover");
+      check(taken.includes("from designs.snap_box import cover as lid") && taken.includes("insert(lid.part)"), "name taken: an alias", taken);
+      const alias = "from designs.snap_box import lid as box_lid\n";
+      check(call("rename_imports", alias, "designs.snap_box", "lid", "cover") === "from designs.snap_box import cover as box_lid\n", "an alias stays");
+    } finally { call("set_project", {}); }
   });
 });
