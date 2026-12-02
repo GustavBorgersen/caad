@@ -26,6 +26,14 @@ const isSketch = (expr: string | null) => expr === null || /^\w+\.sketch$|^regio
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
+/** A typed name made into a Python name (docs/08: "Lid hinge" is lid_hinge): lower case, spaces become _, other
+ * characters and leading digits are dropped. */
+const pyName = (s: string) => s.toLowerCase().replace(/\s+/g, "_").replace(/[^a-z0-9_]/g, "").replace(/^\d+/, "");
+
+/** Do the fields' expressions match `cond` ({field: expression}, None arriving as undefined)? */
+const matches = (cond: Record<string, string | null>, exprs: Map<string, string | null>) =>
+  Object.entries(cond).every(([k, v]) => (exprs.get(k) ?? null) === (v ?? null));
+
 export class FeatureDialog {
   private detail: FeatureDetail | null = null;
   private created: { src: string; original: string } | null = null; // a new feature: its source, not saved yet
@@ -64,13 +72,18 @@ export class FeatureDialog {
   private visible(f: FeatureField): boolean {
     const own = this.detail!.tier === "type" ? !f.extra : f.required;
     if (!own && this.exprs.get(f.name) == null && !this.added.has(f.name)) return false;
-    return Object.entries(f.show_if ?? {}).every(([k, v]) => (this.exprs.get(k) ?? null) === (v ?? null)); // None arrives as undefined
+    return this.shown(f);
+  }
+
+  /** Not hidden by another field's value (show_if, hide_if): hidden fields aren't written. */
+  private shown(f: FeatureField): boolean {
+    return matches(f.show_if ?? {}, this.exprs) && !(f.hide_if && matches(f.hide_if, this.exprs));
   }
 
   private render() {
     const d = this.detail!;
     const fields = d.fields!;
-    const hidden = fields.filter((f) => !this.visible(f) && !f.show_if);
+    const hidden = fields.filter((f) => !this.visible(f) && !f.show_if && !f.hide_if);
     const name = d.tier === "type" ? d.kind[0].toUpperCase() + d.kind.slice(1) : `${d.call}()`;
     const title = this.created ? `New ${d.tier === "type" ? d.kind : name}` : name;
     this.el.innerHTML = `
@@ -92,8 +105,18 @@ export class FeatureDialog {
         ? (input.checked ? (field.type === "flip" ? this.flipped(field) : "True") : null)
         : (input.value.trim() || null);
       input.addEventListener(input instanceof HTMLSelectElement || input.type === "checkbox" ? "change" : "input", () => {
+        if (field.type === "name" && input.value !== pyName(input.value)) { // refused while typing, keeping the caret
+          const at = pyName(input.value.slice(0, (input as HTMLInputElement).selectionStart ?? input.value.length)).length;
+          input.value = pyName(input.value);
+          (input as HTMLInputElement).setSelectionRange(at, at);
+        }
         this.assign(name, read());
-        if (input instanceof HTMLSelectElement || input.type === "checkbox") this.render(); // may show or hide fields
+        if (input instanceof HTMLSelectElement || input.type === "checkbox") { // may show or hide fields
+          this.render();
+          const named = fields.find((g) => g.type === "name" && g.show_if && name in g.show_if && this.shown(g));
+          const box = named && this.el.querySelector<HTMLInputElement>(`[data-field="${named.name}"] input`);
+          if (box) { box.focus(); box.select(); } // New part: type its name
+        }
         this.schedule();
       });
       row.querySelector<HTMLButtonElement>(".use")?.addEventListener("click", () => {
@@ -130,6 +153,7 @@ export class FeatureDialog {
       const inward = Object.entries(g.inward).some(([k, vs]) => vs.includes(this.exprs.get(k) ?? ""));
       this.exprs.set(g.name, inward ? this.flipped(g) : null);
     }
+    for (const g of fields) if (g.prefill && this.exprs.get(g.name) == null && this.shown(g)) this.exprs.set(g.name, g.prefill);
   }
 
   /** A region clicked in the view: the sketch field becomes regions(sk1, ...) with that one added or removed. */
@@ -181,8 +205,7 @@ export class FeatureDialog {
   private changes(): Record<string, string | null> {
     const out: Record<string, string | null> = {};
     for (const f of this.detail!.fields!) {
-      const shown = Object.entries(f.show_if ?? {}).every(([k, v]) => (this.exprs.get(k) ?? null) === (v ?? null));
-      const now = shown ? this.exprs.get(f.name) ?? null : null; // hidden by another field (depth for through all): not written
+      const now = this.shown(f) ? this.exprs.get(f.name) ?? null : null; // hidden by another field (depth for through all): not written
       if (now !== (f.expr ?? null)) out[f.name] = now;
     }
     return out;
@@ -212,7 +235,7 @@ export class FeatureDialog {
     const regions = expr ? await this.host.kernel.sketchRegions(expr).catch(() => null) : null;
     if (seq !== this.seq || !this.detail) return;
     this.host.regions(regions?.regions.length ? regions : null, (i) => this.toggleRegion(sketch!.name, regions!, i));
-    const edited = Object.fromEntries(Object.entries(changes).filter(([, v]) => v !== null)) as Record<string, string>;
+    const edited = Object.fromEntries(Object.entries(changes).filter(([k, v]) => v !== null && !d.fields!.some((f) => f.name === k && f.type === "name"))) as Record<string, string>;
     const values = Object.keys(edited).length ? await this.host.kernel.featureValues(edited) : {};
     if (seq !== this.seq || !this.detail) return;
     this.el.querySelectorAll<HTMLElement>("[data-field]").forEach((row) => {

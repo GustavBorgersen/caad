@@ -35,16 +35,18 @@ export type Feature = {
 /** A dialog field with the argument's expression (Python's None arrives as undefined) and its value. */
 export type FeatureField = {
   name: string; label: string;
-  type: "number" | "choice" | "bool" | "sketch" | "edges" | "faces" | "plane" | "expr" | "flip";
+  type: "number" | "choice" | "bool" | "sketch" | "edges" | "faces" | "plane" | "expr" | "flip" | "name"; // name: a Python name, not an expression (a new part's)
   of?: string; template?: string; // flip: the expression is template with {} = field `of`'s expression; pick: {} = the selection
   pick?: "face"; // a choice that can also take the face selected in the view (through template)
   inward?: Record<string, string[]>; // flip, when field `of` holds the part's faces: on while these fields have one of these expressions
   options?: { expr?: string; label: string }[];
   show_if?: Record<string, string | null>;
+  hide_if?: Record<string, string | null>; // hidden (and not written) while these fields have these expressions
+  prefill?: string; // set when the field is shown without an expression (a new part's name: partN)
   extra?: boolean; // not one of the feature type's own fields
   placeholder?: string; // shown when empty ("through all" for a hole's depth)
   note?: string; // a checkbox's explanation, shown under the fields while it is ticked
-  pseudo?: boolean; // not a call argument (a hole's type and position)
+  pseudo?: boolean; // not a call argument (a hole's type and position, an extrude's part)
   required: boolean;
   default?: string;
   expr?: string;

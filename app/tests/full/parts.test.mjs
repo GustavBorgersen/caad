@@ -125,3 +125,35 @@ step("the selection chip names the part", async () => {
   check(true, "lid · Face · plane");
   await app.shot("parts-list.png");
 });
+
+step("making a part in the GUI: Extrude, Part New part, a typed name; the lid's own block (step 3)", async () => {
+  const path = "caad-examples/parts/tray.py";
+  const tray = `from build123d import *
+
+with BuildPart() as tray:
+    Box(60, 40, 20, align=(Align.CENTER, Align.CENTER, Align.MIN))
+
+    with BuildSketch(tray.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:
+        Rectangle(60, 40)
+`;
+  await page.evaluate(async ([p, src]) => { await window.caad.state.workspace.write(p, src); await window.caad.refresh(); await window.caad.openPart(p); }, [path, tray]);
+  await page.waitForFunction((p) => window.caad.state.path === p && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, path);
+  await page.click('#commands [data-command="extrude"]');
+  await page.waitForSelector('#feature-panel:not([hidden]) [data-field="part"] select', { timeout: 30_000 });
+  const rows = () => page.$$eval("#feature-panel .row", (r) => r.map((x) => x.dataset.field));
+  check(await page.$eval('#feature-panel [data-field="part"] select', (s) => s.value) === "tray" && (await rows()).includes("mode"), "the new extrude is the tray's, with a Result", await rows());
+  await page.select('#feature-panel [data-field="part"] select', "<new>");
+  const name = await page.waitForSelector('#feature-panel [data-field="new_part"] input', { timeout: 5000 });
+  check(await name.evaluate((i) => i.value === "part1" && document.activeElement === i), "New part: a name field, prefilled part1 and focused");
+  check(!(await rows()).includes("mode"), "no Result for a new part");
+  await page.keyboard.type("Lid hinge!");
+  check(await name.evaluate((i) => i.value) === "lid_hinge", "typed names are Python names", await name.evaluate((i) => i.value));
+  await page.click("#feature-panel .primary");
+  await page.waitForFunction(() => window.caad.state.result?.timeline?.parts?.map((p) => p.name).join() === "tray,lid_hinge" && !window.caad.state.result.preview && !window.caad.kernel.buildInflight, { timeout: 60_000 });
+  const code = await page.evaluate(() => window.caad.editor.text);
+  check(code.endsWith("Align.MIN))\n\nwith BuildPart() as lid_hinge:\n    with BuildSketch(tray.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:\n        Rectangle(60, 40)\n\n    extrude(sk1.sketch, amount=10)\n"),
+    "a new block with the sketch and the extrude", code);
+  const r = await result();
+  check(r.ok && r.parts.join() === "tray,lid_hinge" && r.features.join() === "tray,lid_hinge,lid_hinge", "two parts, built", r);
+  await app.shot("parts-new-part.png");
+});
