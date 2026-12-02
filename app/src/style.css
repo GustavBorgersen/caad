@@ -128,6 +128,7 @@ body.code-hidden:not(.docked) #toggle-code { display: flex; align-items: center;
 .tree li .nochev { width: 14px; flex: none; }
 .tree li > .i { width: 15px; height: 15px; color: var(--muted); }
 .tree li .tn { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.tree li > .swatch { width: 11px; height: 11px; margin: 0 2px; flex: none; border-radius: 3px; background: var(--swatch); border: 1px solid var(--edge); }
 .tree li .ext { color: var(--muted); }
 .tree li .meta { margin-left: auto; color: var(--muted); font-size: var(--fs-s); display: flex; align-items: center; gap: 6px; }
 .tree li .acts { margin-left: auto; display: none; gap: 2px; }

@@ -3,15 +3,16 @@
 import { describe, test } from "node:test";
 import { call, check, example, near, read, tryCall } from "./env.mjs";
 
-const files = { "params.py": read("examples/caad-examples/params.py"), "parts/plate.py": example("plate.py"), "parts/bracket.py": example("bracket.py") };
+const files = { "params.py": read("examples/caad-examples/params.py"), "designs/plate.py": example("plate.py"), "designs/bracket.py": example("bracket.py"), "designs/snap_box.py": example("snap_box.py") };
 const parts = {
-  "caad-examples/parts/plate.py": { src: example("plate.py"), files },
-  "caad-examples/parts/bracket.py": { src: example("bracket.py"), files },
+  "caad-examples/designs/plate.py": { src: example("plate.py"), files },
+  "caad-examples/designs/bracket.py": { src: example("bracket.py"), files },
+  "caad-examples/designs/snap_box.py": { src: example("snap_box.py"), files },
   // another project, with its own params.py: a plate 20 wide
-  "other/parts/plate.py": { src: example("plate.py"), files: { "params.py": "wall = 2\nplate_w = 20\nplate_d = 10\n", "parts/plate.py": example("plate.py") } },
-  "other/parts/broken.py": { src: "from build123d import *\n\nwith BuildPart() as b:\n    Box(1, 1, 1)\n    fillet(b.edges(), radius=5)\n", files: {} },
+  "other/designs/plate.py": { src: example("plate.py"), files: { "params.py": "wall = 2\nplate_w = 20\nplate_d = 10\n", "designs/plate.py": example("plate.py") } },
+  "other/designs/broken.py": { src: "from build123d import *\n\nwith BuildPart() as b:\n    Box(1, 1, 1)\n    fillet(b.edges(), radius=5)\n", files: {} },
 };
-const openBracket = () => { call("set_project", files); call("run", example("bracket.py"), "caad-examples/parts/bracket.py"); };
+const openBracket = () => { call("set_project", files); call("run", example("bracket.py"), "caad-examples/designs/bracket.py"); };
 
 describe("offscreen render helpers", () => {
   test("render_part builds another file without replacing the open part", () => {
@@ -43,7 +44,7 @@ describe("offscreen render helpers", () => {
     check(near(above.bbox[1], 2) && near(above.bbox[4], 5), "keep above, 2 mm off the middle", above.bbox);
     const region = call("render_snippet", box, {}, { plane: "YZ", keep: "below" }, [0, -5, 0, 10, 5, 6]).meshes[0];
     check(near(region.bbox[3], 5), "the section goes through the middle of the region, when one is given", region.bbox);
-    const other = call("render_part", example("plate.py"), "caad-examples/parts/plate.py", undefined, files, { plane: "XY", keep: "below" });
+    const other = call("render_part", example("plate.py"), "caad-examples/designs/plate.py", undefined, files, { plane: "XY", keep: "below" });
     check(other.ok && near(other.meshes[0].bbox[5], 1.5) && other.meshes[0].cut.length === 1, "render_part sections too", other.meshes[0]?.bbox);
     check(call("render_snippet", "[part, Location((0, 0, 500)) * part]", {}, { plane: "XY", offset: 200, keep: "above" }).meshes.length === 1,
       "a shape wholly on the other side is left out");
@@ -53,9 +54,9 @@ describe("offscreen render helpers", () => {
 describe("load_part in snippets", () => {
   test("another part of the workspace, by its workspace path, with its project's shared code", () => {
     openBracket();
-    const plate = call("snippet", 'load_part("caad-examples/parts/plate.py").volume', parts);
+    const plate = call("snippet", 'load_part("caad-examples/designs/plate.py").volume', parts);
     check(!plate.error && Math.abs(Number(plate.value) - 4476.8) < 1, "the plate of the open part's project", plate);
-    const other = call("snippet", 'p = load_part("other/parts/plate.py")\np.bounding_box().size.X', parts);
+    const other = call("snippet", 'p = load_part("other/designs/plate.py")\np.bounding_box().size.X', parts);
     check(!other.error && Number(other.value) === 20, "a plate of another project, built with that project's params.py", other);
     check(call("snippet", "from params import plate_w\nplate_w").value === "50", "the open part's project is back afterwards");
     check(call("snippet", "len(bracket.edges().filter_by(Axis.Z))").value === "9", "and so are the open part's names");
@@ -63,19 +64,31 @@ describe("load_part in snippets", () => {
 
   test("checking a fit: placing, overlap and gap", () => {
     openBracket();
-    const r = call("snippet", 'plate = load_part("caad-examples/parts/plate.py")\nlifted = Location((0, 0, 100)) * plate\n'
+    const r = call("snippet", 'plate = load_part("caad-examples/designs/plate.py")\nlifted = Location((0, 0, 100)) * plate\n'
       + 'print(round((part & plate).volume, 1), round(part.distance_to(lifted), 3))', parts);
     check(!r.error && /^\d+(\.\d+)? \d+(\.\d+)?\n$/.test(r.output) && Number(r.output.split(" ")[0]) > 0, "an overlap volume and a gap", r);
-    check(call("render_snippet", '[part, Location((0, 0, 60)) * load_part("caad-examples/parts/plate.py")]', parts).meshes.length === 2,
+    check(call("render_snippet", '[part, Location((0, 0, 60)) * load_part("caad-examples/designs/plate.py")]', parts).meshes.length === 2,
       "render_snippet can load parts too");
+  });
+
+  test("a part of a design by its name: the box example's lid, drawn closed on the box", () => {
+    openBracket();
+    const r = call("snippet", 'box = load_part("caad-examples/designs/snap_box.py")\nlid = load_part("caad-examples/designs/snap_box.py", "lid")\n'
+      + 'print(round(box.volume), round(lid.volume), round((box & lid).volume, 3), round(box.distance_to(lid), 3), round(lid.bounding_box().min.Z, 1))', parts);
+    check(!r.error, "both parts load", r.error);
+    const [box, lid, overlap, gap, bottom] = r.output.trim().split(" ").map(Number);
+    check(box > 20000 && lid > 5000 && box !== lid, "the first part without a name, the lid by name", r.output);
+    check(overlap === 0 && gap === 0 && bottom === 24, "closed: the lid touches the box's rim without overlapping, its lip reaches 6 mm in", r.output);
+    const missing = call("snippet", 'load_part("caad-examples/designs/snap_box.py", "cap")', parts);
+    check(/has no part 'cap'.*its parts: box, lid/.test(missing.error), "an unknown part lists the design's parts", missing.error);
   });
 
   test("errors say what went wrong", () => {
     openBracket();
-    const missing = call("snippet", 'load_part("nope/parts/x.py")', parts);
-    check(/no such part file in the workspace/.test(missing.error) && /caad-examples\/parts\/plate\.py/.test(missing.error), "an unknown path lists the files read", missing.error);
-    const broken = call("snippet", 'load_part("other/parts/broken.py")', parts);
-    check(/load_part\('other\/parts\/broken\.py'\) failed: .*fillet.*\(line 5\)/i.test(broken.error), "a part that fails names its line", broken.error);
+    const missing = call("snippet", 'load_part("nope/designs/x.py")', parts);
+    check(/no such part file in the workspace/.test(missing.error) && /caad-examples\/designs\/plate\.py/.test(missing.error), "an unknown path lists the files read", missing.error);
+    const broken = call("snippet", 'load_part("other/designs/broken.py")', parts);
+    check(/load_part\('other\/designs\/broken\.py'\) failed: .*fillet.*\(line 5\)/i.test(broken.error), "a part that fails names its line", broken.error);
     check(call("snippet", "from params import plate_w\nplate_w").value === "50", "the project is back after a failure");
     check(tryCall("snippet", "1").value?.value === "1", "snippets without parts still work");
   });

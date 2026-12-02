@@ -123,7 +123,7 @@ step("a hole feature: depth, then a counterbore with its own fields", async () =
 });
 
 step("a call feature (Cylinder in the pump body): generic dialog, add an argument; a code feature has none", async () => {
-  await open("caad-examples/parts/pump_body.py");
+  await open("caad-examples/designs/pump_body.py");
   const pumpBefore = await code();
   await dblclick(0);
   await panelOpen();
@@ -173,7 +173,7 @@ step("deleting: refused while a later feature uses it, else the lines go", async
 });
 
 step("+ Fillet at the rollback bar: a new feature on the selected edges", async () => {
-  await open("caad-examples/parts/bracket.py");
+  await open("caad-examples/designs/bracket.py");
   const bracketBefore = await code();
   await selectEdges("bracket.edges().filter_by(Axis.Z).group_by(Axis.Y)[-1]");
   await addAtBar("+ Fillet");
@@ -199,7 +199,7 @@ step("a new chamfer, cancelled: nothing changes", async () => {
 });
 
 step("+ Hole at the points of a sketch; moving a point moves its hole", async () => {
-  await open("caad-examples/parts/holes.py", `from build123d import *\nfrom caad import Constrained\n\nwith BuildPart() as plate:\n    Box(60, 40, 8)\n    with BuildSketch(plate.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n            p1 = c.point(-20, 10)\n            p2 = c.point(20, 10)\n            c.hdistance(p1, p2, 40)\n`);
+  await open("caad-examples/designs/holes.py", `from build123d import *\nfrom caad import Constrained\n\nwith BuildPart() as plate:\n    Box(60, 40, 8)\n    with BuildSketch(plate.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n            p1 = c.point(-20, 10)\n            p2 = c.point(20, 10)\n            c.hdistance(p1, p2, 40)\n`);
   check(await page.evaluate(() => window.caad.state.result.sketches[0]?.points.length === 6), "the sketch's two points show in the view");
   await addAtBar("+ Hole");
   await panelOpen();
@@ -212,7 +212,7 @@ step("+ Hole at the points of a sketch; moving a point moves its hole", async ()
     Math.abs(60 * 40 * 8 - (await volume()) - 2 * Math.PI * 9 * 8) < 0.01, "+ Hole: two holes through the plate, at the points", src);
   // Move a point (as the sketch editor would): its hole moves along.
   const g = await gen();
-  await page.evaluate((s) => window.caad.applyCode("caad-examples/parts/holes.py", s), src.replace("c.point(20, 10)", "c.point(20, -10)").replace("            c.hdistance(p1, p2, 40)\n", ""));
+  await page.evaluate((s) => window.caad.applyCode("caad-examples/designs/holes.py", s), src.replace("c.point(20, 10)", "c.point(20, -10)").replace("            c.hdistance(p1, p2, 40)\n", ""));
   await waitBuild(g);
   check(await page.evaluate(() => window.caad.state.result.ok), "the moved point's part builds");
   const holeAt = await page.evaluate(async () => (await window.caad.kernel.snippet("[round(f.center().Y, 3) for f in plate.faces().filter_by(GeomType.CYLINDER)]")).value);
@@ -220,7 +220,7 @@ step("+ Hole at the points of a sketch; moving a point moves its hole", async ()
 });
 
 step("+ Hole under the part drills up into it; Start at the far side puts the counterbore on top", async () => {
-  await open("caad-examples/parts/under.py", `from build123d import *\nfrom caad import Constrained\n\nwith BuildPart() as base:\n    with BuildSketch(Plane.XY, mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n            c.rectangle((-30, -20), (30, 20))\n            p1 = c.point(10, 5)\n    extrude(sk1.sketch, amount=10)\n`);
+  await open("caad-examples/designs/under.py", `from build123d import *\nfrom caad import Constrained\n\nwith BuildPart() as base:\n    with BuildSketch(Plane.XY, mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n            c.rectangle((-30, -20), (30, 20))\n            p1 = c.point(10, 5)\n    extrude(sk1.sketch, amount=10)\n`);
   await addAtBar("+ Hole");
   await panelOpen();
   check(await page.$eval('#feature-panel [data-field="reverse"] input', (i) => i.checked), "Drill the other way is ticked (towards the part)");
@@ -233,7 +233,7 @@ step("+ Hole under the part drills up into it; Start at the far side puts the co
 });
 
 step("+ Revolve the latest sketch a quarter turn; + Mirror it about YZ", async () => {
-  await open("caad-examples/parts/ring.py", `from build123d import *\n\nwith BuildPart() as ring:\n    with BuildSketch(Plane.XZ, mode=Mode.PRIVATE) as sk1:\n        with Locations((12.5, 2.5)):\n            Rectangle(5, 5)\n`);
+  await open("caad-examples/designs/ring.py", `from build123d import *\n\nwith BuildPart() as ring:\n    with BuildSketch(Plane.XZ, mode=Mode.PRIVATE) as sk1:\n        with Locations((12.5, 2.5)):\n            Rectangle(5, 5)\n`);
   await addAtBar("+ Revolve");
   await panelOpen();
   await type("revolution_arc", "90");
@@ -248,7 +248,7 @@ step("+ Revolve the latest sketch a quarter turn; + Mirror it about YZ", async (
 });
 
 step("+ Revolve about a construction line of the sketch, chosen in the dialog", async () => {
-  await open("caad-examples/parts/axis.py", `from build123d import *\nfrom caad import Constrained\n\nwith BuildPart() as ring:\n    with BuildSketch(Plane.XZ, mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n            rect1 = c.rectangle((10, 0), (14, 4))\n            line1 = c.line((20, 0), (20, 10), construction=True)\n`);
+  await open("caad-examples/designs/axis.py", `from build123d import *\nfrom caad import Constrained\n\nwith BuildPart() as ring:\n    with BuildSketch(Plane.XZ, mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n            rect1 = c.rectangle((10, 0), (14, 4))\n            line1 = c.line((20, 0), (20, 10), construction=True)\n`);
   await addAtBar("+ Revolve");
   await panelOpen();
   const axes = await page.$eval('#feature-panel [data-field="axis"] select', (s) => [...s.options].map((o) => o.textContent));
@@ -261,7 +261,7 @@ step("+ Revolve about a construction line of the sketch, chosen in the dialog", 
 });
 
 step("+ Extrude: click the sketch's regions in the view to extrude only those", async () => {
-  await open("caad-examples/parts/regions.py", `from build123d import *\nfrom caad import Constrained\n\nwith BuildPart() as plate:\n    with BuildSketch(Plane.XY, mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n            rect1 = c.rectangle((-30, -20), (30, 20))\n            circle1 = c.circle((0, 0), 10)\n`);
+  await open("caad-examples/designs/regions.py", `from build123d import *\nfrom caad import Constrained\n\nwith BuildPart() as plate:\n    with BuildSketch(Plane.XY, mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n            rect1 = c.rectangle((-30, -20), (30, 20))\n            circle1 = c.circle((0, 0), 10)\n`);
   await addAtBar("+ Extrude");
   await panelOpen();
   const chosen = () => page.evaluate(() => window.caad.regionPicker()?.regions.map((r) => r.selected) ?? []);
@@ -289,7 +289,7 @@ step("+ Extrude: click the sketch's regions in the view to extrude only those", 
 });
 
 step("select a sketch's regions in the view first (Shift for more), then Extrude", async () => {
-  await open("caad-examples/parts/halves.py", `from build123d import *\nfrom caad import Constrained\n\nwith BuildPart() as plate:\n    with BuildSketch(Plane.XY, mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n            rect1 = c.rectangle((0, 0), (30, 10))\n            line1 = c.line((10, 0), (10, 10))\n            line2 = c.line((20, 0), (20, 10))\n            c.on(line1.start, rect1.bottom)\n            c.on(line1.end, rect1.top)\n            c.on(line2.start, rect1.bottom)\n            c.on(line2.end, rect1.top)\n`);
+  await open("caad-examples/designs/halves.py", `from build123d import *\nfrom caad import Constrained\n\nwith BuildPart() as plate:\n    with BuildSketch(Plane.XY, mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n            rect1 = c.rectangle((0, 0), (30, 10))\n            line1 = c.line((10, 0), (10, 10))\n            line2 = c.line((20, 0), (20, 10))\n            c.on(line1.start, rect1.bottom)\n            c.on(line1.end, rect1.top)\n            c.on(line2.start, rect1.bottom)\n            c.on(line2.end, rect1.top)\n`);
   await page.waitForFunction(() => window.caad.state.result?.sketches?.[0]?.regions?.length === 3, { timeout: 30_000 });
   check((await page.evaluate(() => window.caad.state.result.sketches[0].edges.length)) === 6, "after the sketch: all its lines show, the dividing ones too");
   const third = (k) => page.evaluate((k) => window.caad.state.result.sketches[0].regions.findIndex((r) => r.at[0] > 10 * k && r.at[0] < 10 * (k + 1)), k);
@@ -313,7 +313,7 @@ step("select a sketch's regions in the view first (Shift for more), then Extrude
 });
 
 step("+ Plane with Reverse X: flip(..., x=True), the note saying the normal follows", async () => {
-  await open("caad-examples/parts/flipped.py", `from build123d import *\n\nwith BuildPart() as block:\n    Box(20, 20, 10)\n`);
+  await open("caad-examples/designs/flipped.py", `from build123d import *\n\nwith BuildPart() as block:\n    Box(20, 20, 10)\n`);
   await addAtBar("+ Plane");
   await panelOpen();
   const note = () => page.$$eval("#feature-panel .note", (n) => n.map((x) => x.textContent).join());
@@ -328,7 +328,7 @@ step("+ Plane with Reverse X: flip(..., x=True), the note saying the normal foll
 });
 
 step("+ Plane on the selected top face, offset; ✎ Sketch on it; it hides once used", async () => {
-  await open("caad-examples/parts/planes.py", `from build123d import *\n\nwith BuildPart() as block:\n    Box(20, 20, 10)\n`);
+  await open("caad-examples/designs/planes.py", `from build123d import *\n\nwith BuildPart() as block:\n    Box(20, 20, 10)\n`);
   await addAtBar("+ Plane");
   await panelOpen();
   check(/New plane/.test(await page.$eval("#feature-panel .head", (h) => h.textContent)) &&
@@ -373,7 +373,7 @@ step("+ Plane on the selected top face, offset; ✎ Sketch on it; it hides once 
 });
 
 step("+ Extrude the face selected in the view; Remove goes into the part", async () => {
-  await open("caad-examples/parts/faces.py", `from build123d import *\n\nwith BuildPart() as block:\n    Box(20, 20, 10)\n`);
+  await open("caad-examples/designs/faces.py", `from build123d import *\n\nwith BuildPart() as block:\n    Box(20, 20, 10)\n`);
   await page.evaluate(async () => {
     const r = await window.caad.kernel.highlightIndices("block.faces().sort_by(Axis.Z)[-1]");
     window.caad.viewer.onSelect(r.faces.map((index) => ({ kind: "face", index })));

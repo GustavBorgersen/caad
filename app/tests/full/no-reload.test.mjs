@@ -12,7 +12,7 @@ test("touching an example doesn't reload the page", async () => {
   await sleep(2000);
   await app.page.evaluate(() => { window.marker = "still here"; });
   const now = new Date();
-  utimesSync(fileURLToPath(new URL("../../../examples/caad-examples/parts/bracket.py", import.meta.url)), now, now);
+  utimesSync(fileURLToPath(new URL("../../../examples/caad-examples/designs/bracket.py", import.meta.url)), now, now);
   await sleep(3000);
   check(await app.page.evaluate(() => window.marker).catch(() => undefined) === "still here", "the page wasn't reloaded");
 });

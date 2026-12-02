@@ -23,7 +23,7 @@
   },
   {
     "name": "run_snippet",
-    "description": "Run Python code in the page's build123d kernel without changing any file, e.g. to try a selector, measure something or check how parts fit. `from build123d import *` is done; the variables of the open part (after its last build) are available, `part` is the shown shape, and `load_part(\"<workspace path>\")` builds another part file (any project) and returns its shape. Returns printed output and the value of the last expression; shapes are summarised (type, volume, bounding box).",
+    "description": "Run Python code in the page's build123d kernel without changing any file, e.g. to try a selector, measure something or check how parts fit. `from build123d import *` is done; the variables of the open part (after its last build) are available, `part` is the shown shape, and `load_part(\"<workspace path>\", \"<part>\")` builds a part of another design (any project; without a part name, its first part) and returns its shape. Returns printed output and the value of the last expression; shapes are summarised (type, volume, bounding box).",
     "inputSchema": {
       "type": "object",
       "properties": { "code": { "type": "string" } },
@@ -32,7 +32,7 @@
   },
   {
     "name": "list_parts",
-    "description": "The open folder's CAAD projects and their files by kind: parts, shared code (importable by the project's parts, e.g. params.py), assemblies, exports; and build123d files in no project. Shows where new parts go (<project>/parts/).",
+    "description": "The open folder's CAAD projects and their files by kind: designs (files with one or more parts, each listed with its parts), shared code (importable by the project's designs, e.g. params.py), exports; and build123d files in no project. Shows where new designs go (<project>/designs/).",
     "inputSchema": { "type": "object", "properties": {} }
   },
   {
@@ -65,7 +65,7 @@
     "description": "The source code of a part file, with line numbers.",
     "inputSchema": {
       "type": "object",
-      "properties": { "path": { "type": "string", "description": "Path relative to the open folder (the workspace), e.g. 'caad-examples/parts/bracket.py'" } },
+      "properties": { "path": { "type": "string", "description": "Path relative to the open folder (the workspace), e.g. 'caad-examples/designs/bracket.py'" } },
       "required": ["path"]
     }
   },
@@ -138,7 +138,7 @@
         "width": { "type": "integer", "description": "Pixels, default 800" },
         "height": { "type": "integer", "description": "Pixels, default 600" },
         "path": { "type": "string", "description": "Part to render (workspace-relative), without opening it in the user's view" },
-        "snippet": { "type": "string", "description": "Python code whose last expression is a Shape or list of Shapes to render, e.g. [part, Location((0, 0, 44), (180, 0, 0)) * load_part(\"box/parts/lid.py\")]" },
+        "snippet": { "type": "string", "description": "Python code whose last expression is a Shape or list of Shapes to render, e.g. [part, Location((0, 0, 44), (180, 0, 0)) * load_part(\"box/designs/box.py\", \"lid\")]" },
         "zoom": { "type": "number", "description": "Framing zoom; 1 = fit (default), 2 = 2x closer" },
         "region": {
           "type": "array",

@@ -70,7 +70,7 @@ It ships as small steps, each a complete pull request into `main` with the agent
 | **1 — Several parts in the kernel and the view** | **Done 2026-12-01:** a *design*: one `with BuildPart() as <name>:` block per part, `with <part>:` to add to it later; every feature knows its part; one mesh and colour per part; selection, rollback, dialogs, rename and sketches in any block; parts in `get_timeline` |
 | **2 — Parts in the Timeline tab** | **Done 2026-12-01:** the parts list (name, colour, show/hide), part stripes on feature rows, renaming a part (<kbd>F2</kbd>) |
 | **3 — Making parts in the GUI** | **Done 2026-12-02:** the *Part* field in Extrude and Revolve: *New part* (named) writes a new block, another part moves the feature (and its sketch) into that part's block; also when editing, and `edit_feature` with `part` / `new_part` |
-| **4 — Designs folder and new examples** | `parts/` → `designs/`, parts under their design in the Files tree, the examples rewritten (the box and lid as one design) |
+| **4 — Designs folder and new examples** | **Done 2026-12-02:** `parts/` → `designs/`, parts under their design in the Files tree (open, mark, rename), *New design*, the examples in `designs/` with the snap-fit box and lid as one design; `load_part(path, part)` for the agent |
 | **5 — Export per part and design** | Right-click a part to export it, a design to export everything (STEP as one assembly, STL per part) |
 | **6 — Import** (08b) | *Insert part*: parts of other designs (linked) and STEP files from outside CAAD (copied into `imports/`), used as is or built on |
 | **7 — Mate syntax** | The design brainstorm before mates |
@@ -106,7 +106,7 @@ A print job is its own file in the project's `print/` folder, opened in a slice 
 | 05 | [Feature model and code round-trip](05-feature-model.md) | Built |
 | 06 | [Sketches and constraints](06-sketches.md) | 06a–06d built |
 | 07 | [Project structure](07-project-structure.md) | Built |
-| 08 | [Parts and mates](08-parts-and-mates.md) | Agreed; build order in steps (2026-12-01); steps 1–3 built |
+| 08 | [Parts and mates](08-parts-and-mates.md) | Agreed; build order in steps (2026-12-01); steps 1–4 built |
 | 09 | [Design goals, layout and workflow](09-design-and-workflow.md) | Agreed |
 | 10 | [Visual system](10-visual-system.md) | Agreed (direction A); built in 1.5e and 1.5f |
 | 11 | [Slicing](11-slicing.md) | Stub; details before phase 4 |

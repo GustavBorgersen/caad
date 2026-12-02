@@ -8,7 +8,7 @@ import { FilesPanel, PY_NAME } from "./files";
 import { History } from "./history";
 import { icon } from "./icons";
 import { Kernel, type BuildResult, type Feature, type Kind, type SelectInfo } from "./kernel";
-import { canOpenFolders, canReopen, examples, forgetFolder, indexWorkspace, openFolder, projectFile, projectOf, recentFolders, rememberFolder, reopen,
+import { canOpenFolders, canReopen, examples, forgetFolder, indexWorkspace, openFolder, partNames, projectFile, projectOf, recentFolders, rememberFolder, reopen,
   type Recent, type ScannedFile, type Workspace, type WorkspaceIndex } from "./project";
 import { RegionPicker } from "./regions";
 import { renderSelection } from "./selection";
@@ -93,6 +93,8 @@ function statusLine(r: BuildResult | null, ms?: number) {
 
 // --- Building ---------------------------------------------------------------------------------------------------
 
+let treeParts = ""; // the open design's parts as the Files tree last showed them
+
 async function rebuild(): Promise<BuildResult | null> {
   if (!state.path) return null;
   if (!state.path.endsWith(".py")) { showNotPart(); return null; }
@@ -109,7 +111,9 @@ async function rebuild(): Promise<BuildResult | null> {
   restoreSelection(r.gen);
   const wasFailed = state.failed.has(state.path);
   if (r.ok) state.failed.delete(state.path); else if (r.timeline?.part) state.failed.add(state.path);
-  if (wasFailed !== state.failed.has(state.path)) files.render();
+  const parts = partNames(editor.text).join(" ");
+  if (wasFailed !== state.failed.has(state.path) || parts !== treeParts) files.render(); // the tree shows the design's parts
+  treeParts = parts;
   showTimeline();
   showParams(r);
   editor.markError(r.error?.line ?? null);
@@ -251,7 +255,7 @@ const selectedFlatFace = () => {
 
 // --- Workspace and projects (docs/07-project-structure.md) ---------------------------------------------------------
 
-/** Open a workspace: the remembered choice for the next start-up, its first part opened. */
+/** Open a workspace: the remembered choice for the next start-up, its first design opened. */
 async function setWorkspace(ws: Workspace, handle?: FileSystemDirectoryHandle) {
   state.workspace = ws;
   state.path = null;
@@ -264,7 +268,7 @@ async function setWorkspace(ws: Workspace, handle?: FileSystemDirectoryHandle) {
   await refreshBrowser();
   if (handle) rememberFolder(handle, state.index.projects.length);
   renderWorkspaceBox();
-  const first = state.index.projects.flatMap((p) => p.files).find((f) => f.kind === "part") ?? state.index.loose[0];
+  const first = state.index.projects.flatMap((p) => p.files).find((f) => f.kind === "design") ?? state.index.loose[0];
   if (first) await openPart(first.path);
   else { crumb(); statusLine(null); showTimeline(); setTab("files"); }
 }
@@ -314,7 +318,14 @@ const files = new FilesPanel($("parts"), {
   switchTo: (c) => switchWorkspace(c),
   forget: (name) => forgetFolder(name),
   exportPart: async (path, format) => { if (path !== state.path) await openPart(path); runExport(format); },
-  newPartSource,
+  newDesignSource: newPartSource,
+  parts: (path, scanned) => path === state.path ? partNames(editor.text) : scanned,
+  async renamePart(path, part, row) {
+    if (path !== state.path) await openPart(path);
+    const li = row();
+    if (li) renamePart(part, li);
+  },
+  hoverPart: (path, part) => viewer.hoverPart(path === state.path ? part : null),
 });
 
 /** A file or folder was renamed (`to`) or deleted (null): the open file, its history and its marks follow it. */
@@ -326,7 +337,7 @@ async function onMoved(from: string, to: string | null) {
   if (state.path && follow(state.path) !== state.path) {
     const q = follow(state.path);
     if (q) { state.path = q; crumb(); $("file-name").textContent = q; await refreshBrowser(); await syncProject(q); rebuild(); } // its module name changed
-    else { state.path = null; await refreshBrowser(); const next = state.index.projects.flatMap((p) => p.files).find((f) => f.kind === "part"); if (next) await openPart(next.path); else closePart(); }
+    else { state.path = null; await refreshBrowser(); const next = state.index.projects.flatMap((p) => p.files).find((f) => f.kind === "design"); if (next) await openPart(next.path); else closePart(); }
   }
 }
 
@@ -488,7 +499,7 @@ function analyzeTexts(src: string): string[] {
   return out;
 }
 
-/** New project: a docked dialog with the name, the first part and what it will write. */
+/** New project: a docked dialog with the name, the first design and what it will write. */
 function newProjectDialog() {
   const ws = state.workspace;
   if (!ws) return;
@@ -500,11 +511,11 @@ function newProjectDialog() {
   el.innerHTML = `<header class="dlg-head">${icon("folder")}<b>New project</b><span class="sub">in ${esc(ws.name)}/</span></header>
     <label class="field-label" for="np-name">Name</label><div class="dlg-body"><input type="text" id="np-name" spellcheck="false" value="${esc(name)}"></div>
     <div class="field-msg" id="np-name-msg"></div>
-    <label class="field-label" for="np-part">First part</label><div class="dlg-body"><input type="text" id="np-part" spellcheck="false" value="part"></div>
+    <label class="field-label" for="np-part">First design</label><div class="dlg-body"><input type="text" id="np-part" spellcheck="false" value="design"></div>
     <div class="field-msg" id="np-part-msg"></div>
     <label class="check-row"><input type="checkbox" id="np-params" checked>Shared parameters (params.py)</label>
     <span class="field-label">Creates</span><div class="preview-tree" id="np-preview"></div>
-    <p class="dlg-body muted">A project is a folder with a pyproject.toml; its parts can import params.py.</p>
+    <p class="dlg-body muted">A project is a folder with a pyproject.toml; its designs can import params.py.</p>
     <div class="spacer"></div>
     <footer class="dlg-foot"><button class="btn cancel">Cancel <kbd>Esc</kbd></button><button class="btn primary">Create <kbd>↵</kbd></button></footer>`;
   el.hidden = false;
@@ -518,7 +529,7 @@ function newProjectDialog() {
     $("np-name-msg").className = `field-msg${nm ? " bad" : ""}`;
     $("np-part-msg").textContent = pm ?? "";
     $("np-part-msg").className = `field-msg${pm ? " bad" : ""}`;
-    $("np-preview").innerHTML = `<b>${esc(n || "…")}/</b>\n ├ <span class="new">pyproject.toml</span>${params.checked ? '\n ├ <span class="new">params.py</span>' : ""}\n └ parts/\n    └ <span class="new">${esc(p || "…")}.py</span>`;
+    $("np-preview").innerHTML = `<b>${esc(n || "…")}/</b>\n ├ <span class="new">pyproject.toml</span>${params.checked ? '\n ├ <span class="new">params.py</span>' : ""}\n └ designs/\n    └ <span class="new">${esc(p || "…")}.py</span>`;
     el.querySelector<HTMLButtonElement>(".primary")!.disabled = !!(nm || pm);
     return !(nm || pm);
   };
@@ -528,10 +539,10 @@ function newProjectDialog() {
     const n = nameIn.value.trim(), p = partIn.value.trim();
     close();
     await ws.write(`${n}/pyproject.toml`, projectFile(n));
-    if (params.checked) await ws.write(`${n}/params.py`, `"""Parameters shared by the parts of ${n}: \`from params import *\` in a part."""\n`);
-    await ws.write(`${n}/parts/${p}.py`, newPartSource(p));
+    if (params.checked) await ws.write(`${n}/params.py`, `"""Parameters shared by the designs of ${n}: \`from params import *\` in a design."""\n`);
+    await ws.write(`${n}/designs/${p}.py`, newPartSource(p));
     await refreshBrowser();
-    await openPart(`${n}/parts/${p}.py`);
+    await openPart(`${n}/designs/${p}.py`);
     message(`Created project ${n}: press S to sketch`, { action: "Undo", run: async () => { await ws.remove(n); await onMoved(n, null); await refreshBrowser(); } });
   };
   nameIn.oninput = partIn.oninput = params.onchange = check;
@@ -751,10 +762,10 @@ function togglePart(part: string, show?: boolean) {
   showTimeline();
 }
 
-/** Rename a part in its row: its block and every use of it in the design (docs/08), with Undo in the message. */
-async function renamePart(part: string) {
+/** Rename a part in its row (the parts list's, or `row` in the Files tree): its block and every use of it in the design (docs/08), with Undo in the message. */
+async function renamePart(part: string, row?: HTMLElement) {
   if (featureDialog.open || sketcher.active || !state.path) return;
-  const li = $("part-list").querySelector<HTMLElement>(`li.part[data-part="${CSS.escape(part)}"]`);
+  const li = row ?? $("part-list").querySelector<HTMLElement>(`li.part[data-part="${CSS.escape(part)}"]`);
   if (!li || li.classList.contains("editing")) return;
   const taken = new Set([...(state.result?.timeline?.parts ?? []).map((p) => p.name), ...(state.result?.timeline?.features ?? []).map((f) => f.name)]
     .filter((n): n is string => !!n && n !== part));
@@ -1069,6 +1080,7 @@ register(
     const f = i === null ? undefined : state.result?.timeline?.features[i];
     if (f) { removeFeature(f); return; }
     const r = files.focused();
+    if (r?.dataset.part) return; // a part goes with its features, in the timeline
     if (r?.dataset.path && r.dataset.kind !== "config") files.remove(r.dataset.path);
     else if (r?.dataset.project) files.remove(r.dataset.project);
   } },
@@ -1157,18 +1169,18 @@ $("tab-files").innerHTML = `${icon("folder")}Files`;
 $("tab-timeline").innerHTML = `${icon("history")}Timeline`;
 for (const b of document.querySelectorAll<HTMLButtonElement>(".rtabs button")) b.onclick = () => setTab(b.dataset.tab as "files" | "timeline");
 setTab(remember("caad.tab") === "files" ? "files" : "timeline");
-/** The top bar's project and part: a menu of the workspace's parts (the open project's first) to switch to. */
+/** The top bar's project and design: a menu of the workspace's designs (the open project's first) to switch to. */
 $("crumb").onclick = () => {
   const showFiles = () => { if (document.body.classList.contains("rail-hidden")) showRail(true); setTab("files"); };
   if (!state.workspace) { showFiles(); return; }
   const open = state.path ? projectOf(state.index, state.path) : undefined;
   const projects = [...state.index.projects].sort((a, b) => (b === open ? 1 : 0) - (a === open ? 1 : 0));
-  const partItems = (files: { path: string; kind: string }[]): MenuItem[] => files.filter((f) => f.kind === "part").map((f) => ({
+  const partItems = (files: { path: string; kind: string }[]): MenuItem[] => files.filter((f) => f.kind === "design").map((f) => ({
     label: f.path.split("/").pop()!.replace(/\.py$/, ""), icon: "part", meta: f.path === state.path ? "open" : undefined,
     run: () => { if (f.path !== state.path) openPart(f.path); },
   }));
   const sections: MenuSection[] = projects.map((p) => ({ header: p.name, items: partItems(p.files) })).filter((x) => x.items.length);
-  if (state.index.loose.some((f) => f.kind === "part")) sections.push({ header: "Not in a project", items: partItems(state.index.loose) });
+  if (state.index.loose.some((f) => f.kind === "design")) sections.push({ header: "Not in a project", items: partItems(state.index.loose) });
   sections.push({ items: [{ label: "All files", icon: "folder", run: showFiles }] });
   menu($("crumb"), sections, { className: "parts-menu" });
 };

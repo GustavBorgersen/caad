@@ -19,19 +19,19 @@ Code: `app/` (the web app), `bridge/` (the agent bridge), `examples/`, `spike/`.
 
 ## Projects
 
-Open a folder (the *workspace*, e.g. a git repository); CAAD finds its projects — folders with a `pyproject.toml` that has a `[tool.caad]` table — and lists their parts, shared code and exports. *New project* creates one. A project looks like this ([design doc 07](docs/07-project-structure.md)):
+Open a folder (the *workspace*, e.g. a git repository); CAAD finds its projects — folders with a `pyproject.toml` that has a `[tool.caad]` table — and lists their designs (each with its parts), shared code and exports. *New project* creates one. A project looks like this ([design doc 07](docs/07-project-structure.md)):
 
 ```
 my-project/
 ├── pyproject.toml     [tool.caad]; dependencies = ["build123d==0.13.*"]
-├── params.py          shared parameters: parts import them (`from params import wall`)
-├── parts/             one part per file
+├── params.py          shared parameters: designs import them (`from params import wall`)
+├── designs/           one or more parts per file, e.g. a box and its lid ([design doc 08](docs/08-parts-and-mates.md))
 └── exports/           STEP / STL, written by Export
 ```
 
-### Running parts outside CAAD (advanced)
+### Running designs outside CAAD (advanced)
 
-Everything is plain build123d, so parts also run without the browser. From the project's folder, with Python and `build123d==0.13` installed: `python -m parts.lid`. Parts with constrained sketches (`from caad import Constrained`, or caad's `points`/`axis`) also need the `caad` module: download [caad.py](https://caad.vercel.app/caad.py) (the one the page runs, also [app/public/caad.py](app/public/caad.py)) into the project's folder. Their sketches then build from the geometry CAAD last saved.
+Everything is plain build123d, so designs also run without the browser. From the project's folder, with Python and `build123d==0.13` installed: `python -m designs.box`. Designs with constrained sketches (`from caad import Constrained`, or caad's `points`/`axis`) also need the `caad` module: download [caad.py](https://caad.vercel.app/caad.py) (the one the page runs, also [app/public/caad.py](app/public/caad.py)) into the project's folder. Their sketches then build from the geometry CAAD last saved.
 
 ## Hosting CAAD yourself
 

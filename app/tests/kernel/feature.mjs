@@ -428,14 +428,14 @@ with BuildPart() as p:
     const plateSrc = example("plate.py");
     const paramsSrc = read("examples/caad-examples/params.py");
     try {
-      call("set_project", { "params.py": paramsSrc, "parts/plate.py": plateSrc });
-      let shared = call("run", plateSrc, "caad-examples/parts/plate.py");
+      call("set_project", { "params.py": paramsSrc, "designs/plate.py": plateSrc });
+      let shared = call("run", plateSrc, "caad-examples/designs/plate.py");
       check(shared.ok && Math.abs(shared.summary.bbox[3] - shared.summary.bbox[0] - 50) < 1e-6, "a part imports the project's params.py (50 wide)", shared.error?.message);
-      call("set_project", { "params.py": paramsSrc.replace("plate_w = 50", "plate_w = 80"), "parts/plate.py": plateSrc });
-      shared = call("run", plateSrc, "caad-examples/parts/plate.py");
+      call("set_project", { "params.py": paramsSrc.replace("plate_w = 50", "plate_w = 80"), "designs/plate.py": plateSrc });
+      shared = call("run", plateSrc, "caad-examples/designs/plate.py");
       check(shared.ok && Math.abs(shared.summary.bbox[3] - shared.summary.bbox[0] - 80) < 1e-6, "an edited params.py is picked up on the next build (80 wide)");
       call("set_project", {});
-      shared = call("run", plateSrc, "caad-examples/parts/plate.py");
+      shared = call("run", plateSrc, "caad-examples/designs/plate.py");
       check(!shared.ok && /No module named 'params'/.test(shared.error.message), "another project's (or no) shared code isn't importable");
     } finally {
       call("set_project", {});
