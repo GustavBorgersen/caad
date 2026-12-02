@@ -45,7 +45,7 @@ export function describeBuild(path: string, r: BuildResult | null): string {
   const feats = r.timeline?.features ?? [];
   if (feats.length) {
     const many = (r.timeline?.parts.length ?? 0) > 1;
-    lines.push(many ? `Timeline of the parts ${r.timeline!.parts.map((p) => `'${p.name}'`).join(", ")} (each feature's part in brackets):`
+    lines.push(many ? `Timeline of the parts ${r.timeline!.parts.map((p) => `'${p.name}'${p.empty ? " (no solid yet)" : ""}`).join(", ")} (each feature's part in brackets):`
       : `Timeline${r.timeline?.part ? ` of '${r.timeline.part}'` : ""}:`);
     for (const f of feats) {
       const notes = [f.name && `as ${f.name}`, f.refs.length && `uses ${f.refs.join(", ")}`,

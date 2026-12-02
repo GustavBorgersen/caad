@@ -157,3 +157,31 @@ with BuildPart() as tray:
   check(r.ok && r.parts.join() === "tray,lid_hinge" && r.features.join() === "tray,lid_hinge,lid_hinge", "two parts, built", r);
   await app.shot("parts-new-part.png");
 });
+
+step("a part without a solid: greyed in the list; deleting the last solid of a part whose sketch another part uses removes it", async () => {
+  const path = "caad-examples/parts/shared.py";
+  const shared = `from build123d import *
+
+with BuildPart() as part1:
+    with BuildSketch(mode=Mode.PRIVATE) as sk1:
+        Rectangle(20, 10)
+    extrude(sk1.sketch, amount=5)
+
+with BuildPart() as part2:
+    extrude(sk1.sketch, amount=-5)
+`;
+  await page.evaluate(async ([p, src]) => { await window.caad.state.workspace.write(p, src); await window.caad.refresh(); await window.caad.openPart(p); }, [path, shared]);
+  await page.waitForFunction((p) => window.caad.state.path === p && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, path);
+  await page.focus('#timeline li.feature[data-index="1"]');
+  await page.keyboard.press("Delete");
+  await page.waitForFunction(() => window.caad.state.result?.timeline?.parts?.map((p) => p.name).join() === "part2" && !window.caad.kernel.buildInflight, { timeout: 60_000 });
+  const code = await page.evaluate(() => window.caad.editor.text);
+  check(code === "from build123d import *\n\nwith BuildPart() as part2:\n    with BuildSketch(mode=Mode.PRIVATE) as sk1:\n        Rectangle(20, 10)\n    extrude(sk1.sketch, amount=-5)\n", "part1 gone, its sketch in part2", code);
+  check(/part1 had no solid left and is gone; sk1 moved to part2/.test(await app.message()), "the message says so", await app.message());
+
+  await page.evaluate(async (p) => { await window.caad.state.workspace.write(p, "from build123d import *\n\nwith BuildPart() as part1:\n    with BuildSketch(mode=Mode.PRIVATE) as sk1:\n        Rectangle(20, 10)\n\nwith BuildPart() as part2:\n    Box(5, 5, 5)\n"); await window.caad.openPart(p); }, path);
+  await page.waitForFunction(() => window.caad.state.result?.timeline?.parts?.[0]?.empty && !window.caad.kernel.buildInflight, { timeout: 60_000 });
+  const row = await page.$eval('#part-list li.part[data-part="part1"]', (li) => ({ empty: li.classList.contains("empty-part"), note: li.querySelector(".empty-note")?.textContent }));
+  check(row.empty && row.note === "no solid", "part1 greyed, 'no solid'", row);
+  await app.shot("parts-no-solid.png");
+});

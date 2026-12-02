@@ -711,8 +711,14 @@ async function removeFeature(f: Feature) {
   const uptoBefore = state.upto; // undoing the deletion rolls back to where it was
   if (state.upto != null && state.upto >= f.index) state.upto--;
   const label = f.name ?? f.label;
-  await applyCode(state.path, src, `${label} deleted`, false, uptoBefore);
-  message(`${label} deleted`, { action: "Undo", run: () => undo() });
+  const before = state.result?.timeline;
+  const r = await applyCode(state.path, src, `${label} deleted`, false, uptoBefore);
+  // A part left with only sketches or planes that other parts use is removed, those moved to their first use (docs/08).
+  const gone = (before?.parts ?? []).filter((p) => p.name && r?.timeline && !r.timeline.parts.some((q) => q.name === p.name));
+  const moved = (before?.features ?? []).filter((g) => g.name && gone.some((p) => p.name === g.part))
+    .map((g) => `${g.name} moved to ${r?.timeline?.features.find((h) => h.name === g.name)?.part}`);
+  message(`${label} deleted${gone.length ? `; ${gone.map((p) => p.name).join(", ")} had no solid left and is gone${moved.length ? `; ${moved.join(", ")}` : ""}` : ""}`,
+    { action: "Undo", run: () => undo() });
 }
 
 /** Rename a feature in its row: the name in the code and every later use of it (docs/09), with Undo in the message. */

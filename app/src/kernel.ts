@@ -114,7 +114,7 @@ export type PlaneOutline = { name: string; index: number; corners: number[] };
 
 export type BuildResult = {
   ok: boolean;
-  timeline: { part: string | null; parts: { name: string | null; line: number }[]; block_line: number | null; features: Feature[] } | null;
+  timeline: { part: string | null; parts: { name: string | null; line: number; empty?: boolean }[]; block_line: number | null; features: Feature[] } | null;
   upto: number | null;
   error: { feature: number | null; line: number | null; message: string } | null;
   mesh: Mesh | null;
@@ -140,7 +140,7 @@ export type Region = [number, number, number, number, number, number];
 export type SnippetParts = Record<string, { src: string; files: Record<string, string> }>;
 export type RenderPartResult = {
   ok: boolean;
-  timeline: { part: string | null; parts: { name: string | null; line: number }[]; block_line: number | null; features: Feature[] } | null;
+  timeline: { part: string | null; parts: { name: string | null; line: number; empty?: boolean }[]; block_line: number | null; features: Feature[] } | null;
   upto: number | null;
   error: { feature: number | null; line: number | null; message: string } | null;
   meshes: Mesh[];

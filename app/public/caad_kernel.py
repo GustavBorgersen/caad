@@ -1224,8 +1224,74 @@ def delete_feature(src, index):
     if src[a:t.start(stmt)].strip() or src[t.end(stmt):b].split("#")[0].strip():
         raise ValueError("This feature shares its line with other code: delete it in the code.")
     if len(block.body) == 1:
-        return src[:a] + t.lines[stmt.lineno - 1][:stmt.col_offset] + "pass\n" + src[b:]
-    return src[:a] + src[b:]
+        out = src[:a] + t.lines[stmt.lineno - 1][:stmt.col_offset] + "pass\n" + src[b:]
+    else:
+        out = src[:a] + src[b:]
+    return _tidy_part(out, f["part"])
+
+
+def _tidy_part(src, part):
+    """After a delete (docs/08): a part left with only named sketches and planes that other parts use goes; each of
+    them moves to just before its first use. Otherwise (anything else in it, or its name used) the source as it is."""
+    if not part:
+        return src
+    tree = ast.parse(src)
+    info = analyze(src)
+    if len(info["parts"]) < 2:
+        return src
+    nodes, feats = _feature_nodes(tree), info["features"]
+    blocks = [b for b, name, _ in _part_blocks(tree) if name == part]
+    own = [(s, f) for (s, _, p), f in zip(nodes, feats) if p == part and not isinstance(s, ast.Pass)]
+    passes = sum(isinstance(s, ast.Pass) for b in blocks for s in b.body)
+    if not own:
+        return src
+    heads = {id(i.context_expr) for b in blocks for i in b.items}
+    if any(isinstance(n, ast.Name) and n.id == part and isinstance(n.ctx, ast.Load) and id(n) not in heads
+           for n in ast.walk(tree)):
+        return src
+    moves = []
+    for s, f in own:
+        if f["kind"] not in ("sketch", "plane") or not f["name"] or f.get("implicit"):
+            return src
+        users = [g for g in feats if f["name"] in g["refs"]]
+        if not users or any(g["part"] == part for g in users):
+            return src
+        moves.append((s, nodes[users[0]["index"]][0]))
+    lines = src.splitlines(keepends=True)
+    drop = set()
+    for b in blocks:
+        a, e = b.lineno - 1, b.end_lineno
+        drop.update(range(a, e))
+        if e < len(lines) and not lines[e].strip() and (a == 0 or not lines[a - 1].strip()):
+            drop.add(e)  # one blank line goes with the block
+    insert = {}
+    for s, user in moves:
+        a = s.lineno - 1
+        while lines[a - 1].lstrip().startswith("#"):  # its comments go along (the block's header stops this)
+            a -= 1
+        u = user.lineno - 1
+        while lines[u - 1].lstrip().startswith("#"):
+            u -= 1
+        for line in lines[a:s.end_lineno]:
+            if not line.strip():
+                insert.setdefault(u, []).append("\n")
+                continue
+            cut = min(len(line) - len(line.lstrip(" ")), s.col_offset)
+            insert.setdefault(u, []).append(" " * user.col_offset + line[cut:].rstrip("\n") + "\n")
+    out = []
+    for i, line in enumerate(lines):
+        out += insert.get(i, [])
+        if i not in drop:
+            out.append(line)
+    new = "".join(out).rstrip() + "\n"
+    try:
+        after = analyze(new)
+    except SyntaxError:
+        return src
+    if part in [p["name"] for p in after["parts"]] or len(after["features"]) != len(feats) - passes \
+            or sorted(f["name"] or "" for f in after["features"]) != sorted(f["name"] or "" for f in feats if f["part"] != part or f["name"]):
+        return src
+    return new
 
 
 def _check_new_name(tree, name):
@@ -2323,6 +2389,11 @@ def run(src, filename="part.py", upto=None):
             f["status"] = "error"
         else:
             f["status"] = "ok"
+    built = {name for name, _ in parts}
+    for p in info["parts"]:  # its features ran but made no solid: only sketches or planes so far (docs/08)
+        mine = [f for f in feats if f["part"] == p["name"] and f["index"] <= last]
+        if mine and p["name"] not in built and all(f["status"] == "ok" for f in mine):
+            p["empty"] = True
     mesh = _tessellate_parts(parts) if parts else None
     t2 = time.perf_counter()
     globals()["_current"] = {"ns": ns, "shape": shape, "part": info["part"], "parts": parts}

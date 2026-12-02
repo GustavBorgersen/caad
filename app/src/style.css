@@ -205,6 +205,9 @@ body.code-hidden:not(.docked) #toggle-code { display: flex; align-items: center;
 .part .eye:hover { color: var(--text); background: var(--panel); }
 .part .eye .i { width: 15px; height: 15px; }
 .part.hidden-part .label, .part.hidden-part .swatch { opacity: .45; }
+.part.empty-part .label .n { font-style: italic; color: var(--muted); }
+.part.empty-part .swatch { opacity: .45; }
+.part .empty-note { color: var(--faint); font-size: var(--fs-s); white-space: nowrap; }
 .part .edit { display: inline-flex; width: 9em; font: 600 var(--fs-s) var(--mono); }
 #timeline.several-parts .feature[data-part]::before { content: ""; position: absolute; left: 4px; top: 7px; bottom: 7px; width: 3px; border-radius: 2px; background: color-mix(in srgb, var(--stripe), var(--part-lo) 35%); }
 .printed { padding: 2px 14px 8px; color: var(--muted); font-size: var(--fs-s); }
