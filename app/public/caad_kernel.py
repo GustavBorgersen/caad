@@ -1223,16 +1223,29 @@ def delete_feature(src, index):
     a, b = t.starts[stmt.lineno - 1], t.starts[stmt.end_lineno]
     if src[a:t.start(stmt)].strip() or src[t.end(stmt):b].split("#")[0].strip():
         raise ValueError("This feature shares its line with other code: delete it in the code.")
-    if len(block.body) == 1:
+    if len(block.body) == 1 and not any(_is_buildpart(i) for i in block.items):  # an emptied `with box:` goes
+        lines = t.lines
+        out = "".join(line for i, line in enumerate(lines) if i not in _block_lines(lines, block)).rstrip() + "\n"
+    elif len(block.body) == 1:
         out = src[:a] + t.lines[stmt.lineno - 1][:stmt.col_offset] + "pass\n" + src[b:]
     else:
         out = src[:a] + src[b:]
     return _tidy_part(out, f["part"])
 
 
+def _block_lines(lines, block):
+    """The 0-based line numbers of a top-level block, with one blank line next to it when it stands between blanks."""
+    a, e = block.lineno - 1, block.end_lineno
+    out = set(range(a, e))
+    if e < len(lines) and not lines[e].strip() and (a == 0 or not lines[a - 1].strip()):
+        out.add(e)
+    return out
+
+
 def _tidy_part(src, part):
-    """After a delete (docs/08): a part left with only named sketches and planes that other parts use goes; each of
-    them moves to just before its first use. Otherwise (anything else in it, or its name used) the source as it is."""
+    """After a delete (docs/08): a part left with nothing, or with only named sketches and planes that other parts use,
+    goes; each of those moves to just before its first use. Otherwise (anything else in it, its name used, or the
+    file's only part) the source as it is."""
     if not part:
         return src
     tree = ast.parse(src)
@@ -1243,8 +1256,6 @@ def _tidy_part(src, part):
     blocks = [b for b, name, _ in _part_blocks(tree) if name == part]
     own = [(s, f) for (s, _, p), f in zip(nodes, feats) if p == part and not isinstance(s, ast.Pass)]
     passes = sum(isinstance(s, ast.Pass) for b in blocks for s in b.body)
-    if not own:
-        return src
     heads = {id(i.context_expr) for b in blocks for i in b.items}
     if any(isinstance(n, ast.Name) and n.id == part and isinstance(n.ctx, ast.Load) and id(n) not in heads
            for n in ast.walk(tree)):
@@ -1258,12 +1269,7 @@ def _tidy_part(src, part):
             return src
         moves.append((s, nodes[users[0]["index"]][0]))
     lines = src.splitlines(keepends=True)
-    drop = set()
-    for b in blocks:
-        a, e = b.lineno - 1, b.end_lineno
-        drop.update(range(a, e))
-        if e < len(lines) and not lines[e].strip() and (a == 0 or not lines[a - 1].strip()):
-            drop.add(e)  # one blank line goes with the block
+    drop = set().union(*(_block_lines(lines, b) for b in blocks))
     insert = {}
     for s, user in moves:
         a = s.lineno - 1
