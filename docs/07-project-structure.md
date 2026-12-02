@@ -1,7 +1,7 @@
 # CAAD — Project structure
 
 **Date:** 2026-11-25
-**Status:** Built (2026-11-25). [08 — Parts and mates](08-parts-and-mates.md) changes it (not built yet): `parts/` becomes `designs/` (files with one or more parts), an `imports/` folder holds STEP files, and exports go per design and part
+**Status:** Built (2026-11-25). [08 — Parts and mates](08-parts-and-mates.md) changes it: `parts/` became `designs/` (files with one or more parts, built 2026-12-02); still to come, an `imports/` folder for STEP files, and exports per design and part. The sections below describe 07a as built, with `designs/` for `parts/`
 **Part of:** [04 — Roadmap](04-roadmap.md), phase 1 ("Project structure and project browser"); follows [06 — Sketches](06-sketches.md)
 
 ## Problem
@@ -42,10 +42,10 @@ my-workspace/              the folder you open
 
 - **A project is a folder with a `pyproject.toml` that has a `[tool.caad]` table.** CAAD looks for them in the workspace (a few levels deep). Opening a folder that is itself a project works too: a workspace with one project.
 - **Folder names inside a project are fixed** (not settings): projects look alike, and the agent and the browser know where things go. Files elsewhere in a project still open; the folders are where CAAD *writes*.
-- **Each project's folder is its import root.** CAAD runs every file with the project's folder on `sys.path`, like `python -m`: a part imports shared code as `from params import wall`, a file a part of another file as `from parts.lid import lid`. Shared code is shared within a project, not across projects.
+- **Each project's folder is its import root.** CAAD runs every file with the project's folder on `sys.path`, like `python -m`: a part imports shared code as `from params import wall`, a file a part of another design as `from designs.box import lid`. Shared code is shared within a project, not across projects.
 - **Loose build123d files** (in the workspace but in no project) still open as today. CAAD offers *Make this a CAAD project* for their folder, which only adds a `pyproject.toml` (or the `[tool.caad]` table to an existing one) — it never moves files.
 - **Line endings**: files with Windows line endings (`\r\n`, e.g. from a git checkout with `core.autocrlf`) are read as `\n` (the code panel, the kernel and the agent's `edit_part` all see `\n`) and written back with `\r\n`, so saving never mixes the two.
-- **New project** (in the project browser's header, beside *+ Part*): a name → CAAD creates the project's folder in the workspace with `pyproject.toml` and `parts/part.py` (an empty part), and opens it.
+- **New project** (in the project browser's header, beside *+ Part*): a name → CAAD creates the project's folder in the workspace with `pyproject.toml` and `designs/design.py` (a design with an empty part), and opens it.
 - **Git is the user's business**: CAAD reads and writes files in the folder you picked; committing, ignoring and branching are up to you (GitHub mode stays a future feature).
 
 ## The project file: `pyproject.toml`
@@ -67,17 +67,17 @@ format = 1                              # the project layout's version
 
 ## The page
 
-- **Project browser**: the parts panel becomes a browser — the workspace's projects, and in each, its files grouped by kind: *Parts* (files with a `BuildPart` block), *Shared code* (other `.py` files), *Assemblies*, *Exports* (download; later a preview), *Print*. Kinds come from the folder and the content, so a part outside `parts/` is still a part.
+- **Project browser**: the parts panel becomes a browser — the workspace's projects, and in each, its files grouped by kind: *Designs* (files with a `BuildPart` block, each with its parts under it), *Shared code* (other `.py` files), *Exports* (download; later a preview), *Print*. Kinds come from the folder and the content, so a design outside `designs/` is still a design.
 - **Shared code in the kernel**: when a part opens, the page copies its project's `.py` files into the kernel (under `/project`, which goes on `sys.path`) and keeps them in sync (the existing outside-edit polling, extended to the project's `.py` files); a change to any of them rebuilds the open part. Each build drops the project's modules from `sys.modules` first (verified above).
-- **New files go where they belong**: *+ New part* writes to the open project's `parts/`; Export to its `exports/`.
-- **The agent**: `list_parts` lists the projects and their files by kind; `write_part` and `open_part` take workspace paths as now (`minibrewery/parts/lid.py`); the guide describes the layout and shared parameters.
-- **The bundled examples** become a workspace with one project in this layout (`examples/caad-examples/pyproject.toml`, `…/parts/…`): the reference, and what the tests use.
+- **New files go where they belong**: *New design* writes to the open project's `designs/`; Export to its `exports/`.
+- **The agent**: `list_parts` lists the projects and their files by kind, each design with its parts; `write_part` and `open_part` take workspace paths as now (`minibrewery/designs/lid.py`); the guide describes the layout and shared parameters.
+- **The bundled examples** become a workspace with one project in this layout (`examples/caad-examples/pyproject.toml`, `…/designs/…`): the reference, and what the tests use.
 
 ## Running parts outside CAAD (advanced)
 
 No features for this; it works because everything is plain code. From a project's folder, with Python and `build123d==0.13` installed (the project's `pyproject.toml` lists it):
 
-- Parts without constrained sketches: `python -m parts.lid`.
+- Designs without constrained sketches: `python -m designs.box`.
 - Parts with constrained sketches also need the `caad` module: download it from the CAAD site (`https://caad.vercel.app/caad.py` — the exact module the page runs) or the repository (`app/public/caad.py`) into the project's folder. Sketches then build from their stored geometry, with a warning when a parameter changed since CAAD last solved them (design doc 06).
 
 The README describes this. A `caad` package on PyPI (with PlaneGCS for re-solving) is a future feature.

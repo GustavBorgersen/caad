@@ -9,7 +9,7 @@ after(() => app.close());
 const { page } = app;
 const step = steps(app);
 
-const PATH = "caad-examples/parts/box.py";
+const PATH = "caad-examples/designs/box.py";
 const design = `from build123d import *
 
 width = 60
@@ -127,7 +127,7 @@ step("the selection chip names the part", async () => {
 });
 
 step("making a part in the GUI: Extrude, Part New part, a typed name; the lid's own block (step 3)", async () => {
-  const path = "caad-examples/parts/tray.py";
+  const path = "caad-examples/designs/tray.py";
   const tray = `from build123d import *
 
 with BuildPart() as tray:
@@ -159,7 +159,7 @@ with BuildPart() as tray:
 });
 
 step("a part without a solid: greyed in the list; deleting the last solid of a part whose sketch another part uses removes it", async () => {
-  const path = "caad-examples/parts/shared.py";
+  const path = "caad-examples/designs/shared.py";
   const shared = `from build123d import *
 
 with BuildPart() as part1:

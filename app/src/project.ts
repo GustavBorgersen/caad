@@ -1,6 +1,6 @@
 // The folder you open is a workspace: a local folder (File System Access API: Chrome, Edge, Brave with its flag on) or the bundled
 // examples (in memory, so the site works without opening anything). Projects are folders in it with a
-// pyproject.toml that has a [tool.caad] table; each has parts/, assemblies/, exports/, print/ (docs/07).
+// pyproject.toml that has a [tool.caad] table; each has designs/, imports/, exports/, print/ (docs/07, docs/08).
 
 export interface Workspace {
   readonly name: string;
@@ -31,10 +31,11 @@ export interface Workspace {
 export type Snapshot = { path: string; files: { path: string; data: Uint8Array }[] };
 
 export type ScannedFile = { path: string; text?: string };
-export type FileKind = "part" | "shared" | "assembly" | "export" | "print";
-export type ProjectFile = { path: string; kind: FileKind };
+export type FileKind = "design" | "shared" | "export" | "print";
+/** A design (docs/08) has `parts`: the names of its `with BuildPart() as <name>:` blocks, in file order. */
+export type ProjectFile = { path: string; kind: FileKind; parts?: string[] };
 export type ProjectInfo = { root: string; name: string; files: ProjectFile[] };
-/** The workspace's projects, and build123d parts that are in none (`loose`). */
+/** The workspace's projects, and build123d designs that are in none (`loose`). */
 export type WorkspaceIndex = { projects: ProjectInfo[]; loose: ProjectFile[] };
 
 const SKIP = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "build", ".mypy_cache"]);
@@ -44,9 +45,11 @@ const PRINT = /\.(gcode|bgcode)$/i;
 const isProjectFile = (text: string) => /^\s*\[tool\.caad\]/m.test(text);
 const usesBuild123d = (text: string) => /^\s*(from build123d import|import build123d)/m.test(text);
 const hasPart = (text: string) => /^\s*with\s+BuildPart\s*\(/m.test(text);
+/** The parts of a design: its top-level `with BuildPart(...) as <name>:` blocks. */
+export const partNames = (text: string) => [...new Set([...text.matchAll(/^with\s+BuildPart\s*\(.*\)\s+as\s+([A-Za-z_]\w*)\s*:/gm)].map((m) => m[1]))];
 const dirOf = (path: string) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
 
-/** Projects and their files by kind: a part has a `BuildPart` block, other .py files in a project are shared code. */
+/** Projects and their files by kind: a design has a `BuildPart` block, other .py files in a project are shared code. */
 export function indexWorkspace(files: ScannedFile[], workspaceName: string): WorkspaceIndex {
   const roots = files.filter((f) => f.path.split("/").pop() === "pyproject.toml" && isProjectFile(f.text ?? "")).map((f) => dirOf(f.path));
   const rootOf = (path: string) => roots.filter((r) => r === "" || path.startsWith(r + "/")).sort((a, b) => b.length - a.length)[0];
@@ -58,13 +61,14 @@ export function indexWorkspace(files: ScannedFile[], workspaceName: string): Wor
     let kind: FileKind | null = null;
     if (f.path.endsWith(".py")) {
       const text = f.text ?? "";
-      if (root === undefined) kind = usesBuild123d(text) && hasPart(text) ? "part" : null;
-      else kind = rel.startsWith("assemblies/") ? "assembly" : hasPart(text) ? "part" : "shared";
+      if (root === undefined) kind = usesBuild123d(text) && hasPart(text) ? "design" : null;
+      else kind = hasPart(text) ? "design" : "shared";
     } else if (EXPORTS.test(f.path)) kind = "export";
     else if (PRINT.test(f.path) || rel.startsWith("print/")) kind = root === undefined ? null : "print";
     if (!kind) continue;
-    if (root === undefined) loose.push({ path: f.path, kind });
-    else projects.get(root)!.files.push({ path: f.path, kind });
+    const pf: ProjectFile = kind === "design" ? { path: f.path, kind, parts: partNames(f.text ?? "") } : { path: f.path, kind };
+    if (root === undefined) loose.push(pf);
+    else projects.get(root)!.files.push(pf);
   }
   for (const p of projects.values()) p.files.sort((a, b) => a.path.localeCompare(b.path));
   return { projects: [...projects.values()], loose: loose.sort((a, b) => a.path.localeCompare(b.path)) };

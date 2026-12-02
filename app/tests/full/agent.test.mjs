@@ -46,7 +46,7 @@ async function run() {
 
   step("reading: status, guide, API help, parts, a part, its timeline, a snippet", async () => {
     let r = await call("get_status");
-    check(r.text.includes("Open part: caad-examples/parts/bracket.py (project caad-examples)") && r.text.includes("ready"), "get_status", r.text);
+    check(r.text.includes("Open part: caad-examples/designs/bracket.py (project caad-examples)") && r.text.includes("ready"), "get_status", r.text);
     r = await call("build123d_guide");
     check(r.text.includes("Sections") && r.text.includes("Selectors"), "build123d_guide lists sections");
     r = await call("build123d_guide", { topic: "selectors" });
@@ -54,8 +54,8 @@ async function run() {
     r = await call("api_help", { name: "Hole" });
     check(r.text.includes("Hole(radius"), "api_help", r.text);
     r = await call("list_parts");
-    check(r.text.includes("Project caad-examples/: parts go in caad-examples/parts/") && r.text.includes("    caad-examples/parts/pump_body.py") && r.text.includes("Shared code") && r.text.includes("caad-examples/params.py"), "list_parts", r.text);
-    r = await call("read_part", { path: "caad-examples/parts/bracket.py" });
+    check(r.text.includes("Project caad-examples/: designs go in caad-examples/designs/") && r.text.includes("    caad-examples/designs/pump_body.py") && r.text.includes("Shared code") && r.text.includes("caad-examples/params.py"), "list_parts", r.text);
+    r = await call("read_part", { path: "caad-examples/designs/bracket.py" });
     check(r.text.includes(" 9 | with BuildPart() as bracket:"), "read_part has line numbers");
     r = await call("get_timeline");
     check(r.text.includes("built OK") && r.text.includes("fillet"), "get_timeline", r.text);
@@ -64,12 +64,12 @@ async function run() {
   });
 
   step("edit_part: a failing edit, the fix (in the user's code panel), text that isn't there", async () => {
-    let r = await call("edit_part", { path: "caad-examples/parts/bracket.py", old_text: "radius=5)", new_text: "radius=50)" });
+    let r = await call("edit_part", { path: "caad-examples/designs/bracket.py", old_text: "radius=5)", new_text: "radius=50)" });
     check(r.isError !== true && r.text.includes("FAILED at feature 5"), "edit_part with a bad fillet reports the failing feature", r.text);
-    r = await call("edit_part", { path: "caad-examples/parts/bracket.py", old_text: "radius=50)", new_text: "radius=8)" });
+    r = await call("edit_part", { path: "caad-examples/designs/bracket.py", old_text: "radius=50)", new_text: "radius=8)" });
     check(r.text.includes("built OK"), "edit_part fix", r.text);
     check((await page.evaluate(() => window.caad.editor.text)).includes("radius=8)"), "the user's code panel shows the agent's edit");
-    r = await call("edit_part", { path: "caad-examples/parts/bracket.py", old_text: "nonexistent", new_text: "x" });
+    r = await call("edit_part", { path: "caad-examples/designs/bracket.py", old_text: "nonexistent", new_text: "x" });
     check(r.isError && r.text.includes("not found"), "edit_part refuses text that isn't there");
   });
 
@@ -83,7 +83,7 @@ async function run() {
     r = await call("render", { view: "front", width: 600, height: 400 });
     check(image(r, "agent-render-front.png"), "render front view");
     const before = await page.evaluate(() => window.caad.state.path);
-    r = await call("render", { path: "caad-examples/parts/pump_body.py", view: "iso" });
+    r = await call("render", { path: "caad-examples/designs/pump_body.py", view: "iso" });
     check(image(r, "agent-render-other-part.png"), "render another part offscreen");
     const after = await page.evaluate(() => window.caad.state.path);
     check(before === after, "render path does not switch the user's open part", { before, after });
@@ -97,11 +97,11 @@ async function run() {
   });
 
   step("several parts: load_part in snippets and renders", async () => {
-    let r = await call("run_snippet", { code: 'plate = load_part("caad-examples/parts/plate.py")\nprint(round(plate.volume, 1))\npart.distance_to(Location((0, 0, 100)) * plate)' });
+    let r = await call("run_snippet", { code: 'plate = load_part("caad-examples/designs/plate.py")\nprint(round(plate.volume, 1))\npart.distance_to(Location((0, 0, 100)) * plate)' });
     check(!r.isError && /Output:\n4476\.8/.test(r.text) && /Value:/.test(r.text), "run_snippet loads another part of the project", r.text);
-    r = await call("run_snippet", { code: 'load_part("caad-examples/parts/nope.py")' });
+    r = await call("run_snippet", { code: 'load_part("caad-examples/designs/nope.py")' });
     check(r.isError && /no such part file in the workspace/.test(r.text), "an unknown path is an error that says so", r.text);
-    r = await call("render", { snippet: '[part, Location((0, 0, 60)) * load_part("caad-examples/parts/plate.py")]', view: "iso" });
+    r = await call("render", { snippet: '[part, Location((0, 0, 60)) * load_part("caad-examples/designs/plate.py")]', view: "iso" });
     check(image(r, "agent-render-load-part.png") && /2 shapes/.test(r.text), "render: two parts together", r.text);
   });
 
@@ -114,24 +114,24 @@ async function run() {
   });
 
   step("write_part, edit_feature, export_part, open_part", async () => {
-    let r = await call("write_part", { path: "caad-examples/parts/plate2.py", code: "from build123d import *\n\nwith BuildPart() as plate:\n    Box(60, 40, 5)\n    with GridLocations(44, 24, 2, 2):\n        Hole(2.2)\n    fillet(plate.edges().filter_by(Axis.Z), radius=4)\n" });
-    check(r.text.includes("caad-examples/parts/plate2.py: built OK") && r.text.includes("60 × 40 × 5"), "write_part new part", r.text);
+    let r = await call("write_part", { path: "caad-examples/designs/plate2.py", code: "from build123d import *\n\nwith BuildPart() as plate:\n    Box(60, 40, 5)\n    with GridLocations(44, 24, 2, 2):\n        Hole(2.2)\n    fillet(plate.edges().filter_by(Axis.Z), radius=4)\n" });
+    check(r.text.includes("caad-examples/designs/plate2.py: built OK") && r.text.includes("60 × 40 × 5"), "write_part new part", r.text);
     check((await page.$$eval("#parts li", (l) => l.map((x) => x.textContent))).includes("plate2.py"), "the new part appears in the parts list and is shown");
     image(await call("render", { view: "iso" }), "agent-render-plate.png");
     await app.shot("agent-page.png");
-    r = await call("edit_feature", { feature: 5, changes: { radius: "6" }, path: "caad-examples/parts/bracket.py" });
+    r = await call("edit_feature", { feature: 5, changes: { radius: "6" }, path: "caad-examples/designs/bracket.py" });
     check(/^Feature 5 is now:\n    fillet\(bracket\.edges\(\)[^\n]*radius=6\)/.test(r.text) && r.text.includes("built OK"), "edit_feature", r.text);
     r = await call("edit_feature", { feature: 0, changes: { amount: "3" } });
     check(r.isError && /plain code|no argument|isn't there/.test(r.text), "edit_feature refuses what isn't a feature with arguments", r.text);
-    r = await call("export_part", { format: "step", path: "caad-examples/parts/bracket.py" });
+    r = await call("export_part", { format: "step", path: "caad-examples/designs/bracket.py" });
     check(/^Exported caad-examples\/exports\/bracket\.step: STEP, \d+ kB; the whole part/.test(r.text), "export_part", r.text);
-    r = await call("open_part", { path: "caad-examples/parts/bracket.py", rollback: 1 });
+    r = await call("open_part", { path: "caad-examples/designs/bracket.py", rollback: 1 });
     check(r.text.includes("rolled-back"), "open_part with rollback", r.text);
   });
 
   step("a design with several parts: the build result names them and each feature's part", async () => {
     const code = "from build123d import *\n\nwith BuildPart() as box:\n    Box(40, 30, 20)\n\nwith BuildPart() as lid:\n    with BuildSketch(box.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:\n        Rectangle(40, 30)\n\n    extrude(sk1.sketch, amount=2)\n";
-    let r = await call("write_part", { path: "caad-examples/parts/box.py", code });
+    let r = await call("write_part", { path: "caad-examples/designs/box.py", code });
     check(r.text.includes("built OK") && r.text.includes("2 parts (box, lid)") && r.text.includes("Timeline of the parts 'box', 'lid'") && /extrude\s+\[lid\] Extrude sk1/.test(r.text), "parts in the build result", r.text);
     r = await call("run_snippet", { code: "round((box.part & lid.part).volume, 3), round(box.part.distance_to(lid.part), 3)" });
     check(/\((0|0\.0), 0\.0\)/.test(r.text), "the guide's in-design fit check: no overlap, touching", r.text);

@@ -12,7 +12,7 @@ A browser CAD program for build123d (static site) plus a small agent bridge. Doc
 | `app/public/caad.py` | The `caad` module part files import: constrained sketches (`Constrained`), solved by PlaneGCS (`app/src/gcs-solve.ts` in the page), and `points()` / `axis()` / `regions()` / `flip()` (a sketch's points as hole locations, a sketch line as a revolve axis, single regions of a sketch, a plane with its X or Y reversed); must also build outside CAAD |
 | `app/public/agent/guide.md` | The agent's guide, served through MCP (`build123d_guide`): how to work in CAAD, modelling guidelines, build123d, checking work, several parts. Every `python` example must build and every `python snippet` example must run (`tests/kernel/guide.mjs`) |
 | `bridge/` | `caad-mcp`, the Go MCP bridge (stdio ↔ WebSocket on 127.0.0.1:7337+). `tools.json` and `instructions.md` are the agent's tool definitions and instructions; the page imports `tools.json` too |
-| `examples/` | The bundled examples: a workspace with one project (`caad-examples/`: `pyproject.toml`, `params.py`, `parts/`) |
+| `examples/` | The bundled examples: a workspace with one project (`caad-examples/`: `pyproject.toml`, `params.py`, `designs/`; `snap_box.py` is a design with two parts) |
 | `spike/` | Feasibility spikes (how the kernel was made to fit in the browser) |
 
 ## Commands
@@ -39,7 +39,7 @@ npm run test:bridge               # bridge protocol test
 
 - **Code is the source of truth.** Everything the GUI does must end up as readable build123d in the part file; never store model state elsewhere.
 - **Part files** (designs, docs/08): parameters at the top, then one `with BuildPart() as <name>:` block per part (`with <name>:` adds to it later); each statement directly in a part block is one timeline feature, in file order. Kernel code finds them with `_part_blocks` / `_feature_nodes`, never by assuming one block.
-- **Projects** (docs/07): the folder you open is a workspace; projects are folders with a `pyproject.toml` that has `[tool.caad]`; parts in `<project>/parts/`, the project's folder is the import root (shared code like `params.py`).
+- **Projects** (docs/07): the folder you open is a workspace; projects are folders with a `pyproject.toml` that has `[tool.caad]`; designs (files with one or more parts, docs/08) in `<project>/designs/`, the project's folder is the import root (shared code like `params.py`).
 - **The page is the agent's toolbox**: new agent abilities are page-side tool handlers (`app/src/tools.ts`) plus an entry in `bridge/tools.json`. The bridge only relays.
 - **Agent guidance goes in `app/public/agent/guide.md`** (served by the page, always current), not in `bridge/instructions.md`: that is built into the bridge users install and rarely update, so it stays short and stable. The agent must be able to learn everything about working in CAAD through MCP: a new tool or option gets its section or line in the guide, and its description in `bridge/tools.json`.
 - Verify build123d assumptions in the real kernel (Node test or `run_snippet`) before relying on them; the page runs build123d 0.13 in Pyodide with some dependencies replaced by placeholders (see `kernel.worker.ts`).

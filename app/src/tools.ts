@@ -1,7 +1,7 @@
 // The agent's tools, answered by the page. Definitions (names, schemas) are in ../../bridge/tools.json.
 import { text, type ToolHandler, type ToolResult } from "./agent";
 import type { BuildResult, Feature, Kernel, Region, RenderSection, SelectInfo, SnippetParts } from "./kernel";
-import { projectOf, type Workspace, type WorkspaceIndex } from "./project";
+import { partNames, projectOf, type ProjectFile, type Workspace, type WorkspaceIndex } from "./project";
 import type { Pick, RenderView, Viewer } from "./viewer";
 import { VERSION, versionedUrl } from "./version";
 
@@ -146,16 +146,20 @@ export function makeTools(app: App): Record<string, ToolHandler> {
     async list_parts() {
       needProject();
       const { projects, loose } = app.index();
-      const kinds = { part: "Parts", shared: "Shared code (importable by the project's parts)", assembly: "Assemblies", export: "Exports", print: "Print" } as const;
+      const kinds = { design: "Designs (files with one or more parts)", shared: "Shared code (importable by the project's designs)", export: "Exports", print: "Print" } as const;
+      const line = (f: ProjectFile) => {
+        const parts = f.kind !== "design" ? [] : f.path === app.path() ? partNames(app.source()) : f.parts ?? [];
+        return `${f.path}${parts.length ? `  (${parts.length === 1 ? "part" : "parts"}: ${parts.join(", ")})` : ""}`;
+      };
       const lines: string[] = [];
       for (const p of projects) {
-        lines.push(`Project ${p.root || "(the workspace folder)"}${p.root ? "/" : ""}: parts go in ${p.root ? `${p.root}/` : ""}parts/`);
+        lines.push(`Project ${p.root || "(the workspace folder)"}${p.root ? "/" : ""}: designs go in ${p.root ? `${p.root}/` : ""}designs/`);
         for (const [kind, label] of Object.entries(kinds)) {
           const files = p.files.filter((f) => f.kind === kind);
-          if (files.length) lines.push(`  ${label}:`, ...files.map((f) => `    ${f.path}`));
+          if (files.length) lines.push(`  ${label}:`, ...files.map((f) => `    ${line(f)}`));
         }
       }
-      if (loose.length) lines.push("In no project:", ...loose.map((f) => `  ${f.path}`));
+      if (loose.length) lines.push("In no project:", ...loose.map((f) => `  ${line(f)}`));
       return text(lines.length ? lines.join("\n") : "No CAAD projects or build123d files here yet. Ask the user to create a project (New project), or create one with write_part.");
     },
 

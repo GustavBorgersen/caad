@@ -2,7 +2,8 @@
 // kind; new, rename, duplicate and delete in the tree (no system popups: names are typed in the row, deletes happen at
 // once with Undo in a message), and the workspace switcher.
 import { icon, type IconName } from "./icons";
-import type { FileKind, ProjectInfo, Recent, Snapshot, Workspace, WorkspaceIndex } from "./project";
+import type { FileKind, ProjectFile, ProjectInfo, Recent, Snapshot, Workspace, WorkspaceIndex } from "./project";
+import { partToken } from "./timeline";
 import { esc, inlineName, menu, message, popover, type MenuItem } from "./ui";
 
 export type FilesHost = {
@@ -30,14 +31,19 @@ export type FilesHost = {
   switchTo: (choice: { recent?: Recent; examples?: true; pick?: true }) => void;
   forget: (name: string) => void;
   exportPart: (path: string, format: "step" | "stl") => void;
-  newPartSource: (name: string) => string;
+  newDesignSource: (name: string) => string;
+  /** A design's parts: from the open file's last build, else from its text as scanned. */
+  parts: (path: string, scanned: string[]) => string[];
+  /** Rename a part of a design in its tree row (opens the design first). */
+  renamePart: (path: string, part: string, row: () => HTMLElement | null) => void;
+  /** Mark a part of the open design in the view (null: none). */
+  hoverPart: (path: string, part: string | null) => void;
 };
 
 const KINDS: [FileKind | "config", string, string][] = [
-  ["part", "Parts", "parts/"], ["shared", "Shared code", ""], ["assembly", "Assemblies", "assemblies/"],
-  ["export", "Exports", "exports/"], ["print", "Print", "print/"],
+  ["design", "Designs", "designs/"], ["shared", "Shared code", ""], ["export", "Exports", "exports/"], ["print", "Print", "print/"],
 ];
-const ICON: Record<string, IconName> = { part: "part", shared: "fileCode", assembly: "box", export: "fileDown", print: "fileDown", config: "fileCog" };
+const ICON: Record<string, IconName> = { design: "part", shared: "fileCode", export: "fileDown", print: "fileDown", config: "fileCog" };
 export const PY_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const FOLDER_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
 const dirOf = (path: string) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
@@ -54,6 +60,7 @@ export class FilesPanel {
 
   /** Redraw the tree from the host's index. */
   render() {
+    if (this.el.querySelector("li.part-row:hover")) this.host.hoverPart("", null); // its row is replaced: it never hears the mouse leave
     const idx = this.host.index();
     const open = this.host.path();
     for (const p of idx.projects) {
@@ -68,7 +75,7 @@ export class FilesPanel {
     for (const folder of folders) {
       rows.push(this.row({ cls: "project loose dim", icon: "folder", name: folder ? `${folder}/` : this.host.workspace()?.name ?? "", depth: 0, title: "build123d files that are in no CAAD project",
         data: { folder }, chev: undefined, acts: [] }));
-      for (const f of idx.loose.filter((x) => dirOf(x.path) === folder)) rows.push(this.fileRow(f.path, f.kind, baseOf(f.path), 1));
+      for (const f of idx.loose.filter((x) => dirOf(x.path) === folder)) rows.push(this.fileRow(f.path, f.kind, baseOf(f.path), 1), ...this.partRows(f, 2));
     }
     if (!rows.length) rows.push(`<li class="empty-note">No CAAD projects here yet. Use New to start one.</li>`);
     this.el.innerHTML = rows.join("");
@@ -80,22 +87,30 @@ export class FilesPanel {
 
   private projectRows(p: ProjectInfo): string[] {
     const open = this.expanded.has(p.root);
-    const parts = p.files.filter((f) => f.kind === "part").length;
+    const designs = p.files.filter((f) => f.kind === "design").length;
     const rows = [this.row({ cls: `project${open ? " open" : ""}`, icon: open ? "folderOpen" : "folder", name: p.name, depth: 0, chev: open, data: { project: p.root },
-      title: p.root ? `Project ${p.root}/` : "This folder is a project", meta: open ? "" : plural(parts, "part"), acts: ["plus", "more"] })];
+      title: p.root ? `Project ${p.root}/` : "This folder is a project", meta: open ? "" : plural(designs, "design"), acts: ["plus", "more"] })];
     if (!open) return rows;
     for (const [kind, label, folder] of KINDS) {
       const files = p.files.filter((f) => f.kind === kind);
-      if (!files.length && kind !== "part") continue;
+      if (!files.length && kind !== "design") continue;
       rows.push(this.row({ cls: "group", name: label, depth: 1, meta: String(files.length), data: { group: kind, project: p.root } }));
       for (const f of files) {
         const rel = p.root ? f.path.slice(p.root.length + 1) : f.path;
-        rows.push(this.fileRow(f.path, f.kind, folder && rel.startsWith(folder) ? rel.slice(folder.length) : rel, 2));
+        rows.push(this.fileRow(f.path, f.kind, folder && rel.startsWith(folder) ? rel.slice(folder.length) : rel, 2), ...this.partRows(f, 3));
       }
     }
     const config = `${p.root ? `${p.root}/` : ""}pyproject.toml`;
     if (this.host.paths().includes(config)) rows.push(this.fileRow(config, "config", "pyproject.toml", 1));
     return rows;
+  }
+
+  /** A design's parts under it (docs/08), each in its colour: open the design, hover marks the part, F2 renames it. */
+  private partRows(f: ProjectFile, depth: number): string[] {
+    if (f.kind !== "design") return [];
+    const open = f.path === this.host.path();
+    return this.host.parts(f.path, f.parts ?? []).map((name, i) => this.row({ cls: "part-row", swatch: partToken(i), name, depth, data: { path: f.path, part: name },
+      title: `${name}: a part of ${baseOf(f.path)}${open ? " · hover to see it in the view" : ""} · F2 renames it`, acts: ["rename", "more"] }));
   }
 
   private fileRow(path: string, kind: FileKind | "config", label: string, depth: number): string {
@@ -104,14 +119,14 @@ export class FilesPanel {
       agent: this.host.agentChanged().has(path), err: this.host.failed().has(path), acts: kind === "config" ? ["more"] : ["rename", "more"] });
   }
 
-  private row(o: { cls: string; icon?: IconName; name: string; ext?: string; depth: number; chev?: boolean; data?: Record<string, string>; title?: string;
+  private row(o: { cls: string; icon?: IconName; swatch?: string; name: string; ext?: string; depth: number; chev?: boolean; data?: Record<string, string>; title?: string;
     meta?: string; agent?: boolean; err?: boolean; acts?: IconName[] }): string {
     const chev = o.chev === undefined ? '<span class="nochev"></span>' : icon("chevron", "chev");
     const data = Object.entries(o.data ?? {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
     const focusable = !o.cls.startsWith("group");
-    const acts = o.acts?.length ? `<span class="acts">${o.acts.map((a) => `<button data-act="${a}" tabindex="-1" title="${a === "plus" ? "New part" : a === "rename" ? "Rename · F2" : "More"}" aria-label="${a}">${icon(a)}</button>`).join("")}</span>` : "";
-    return `<li class="${o.cls}"${data}${focusable ? ' tabindex="0"' : ""}${o.title ? ` title="${esc(o.title)}"` : ""} style="padding-left:${8 + o.depth * 14}px">` +
-      `${o.cls.startsWith("group") ? '<span class="nochev"></span>' : chev}${o.icon ? icon(o.icon) : ""}<span class="tn">${esc(o.name)}${o.ext ? `<span class="ext">${esc(o.ext)}</span>` : ""}</span>` +
+    const acts = o.acts?.length ? `<span class="acts">${o.acts.map((a) => `<button data-act="${a}" tabindex="-1" title="${a === "plus" ? "New design" : a === "rename" ? "Rename · F2" : "More"}" aria-label="${a}">${icon(a)}</button>`).join("")}</span>` : "";
+    return `<li class="${o.cls}"${data}${focusable ? ' tabindex="0"' : ""}${o.title ? ` title="${esc(o.title)}"` : ""} style="padding-left:${8 + o.depth * 14}px${o.swatch ? `;--swatch:var(${o.swatch})` : ""}">` +
+      `${o.cls.startsWith("group") ? '<span class="nochev"></span>' : chev}${o.icon ? icon(o.icon) : ""}${o.swatch ? '<span class="swatch"></span>' : ""}<span class="tn">${esc(o.name)}${o.ext ? `<span class="ext">${esc(o.ext)}</span>` : ""}</span>` +
       `<span class="meta">${o.agent ? '<i class="mark-agent" title="Changed by the agent"></i>' : ""}${o.err ? '<i class="mark-err" title="Fails to build"></i>' : ""}${esc(o.meta ?? "")}</span>${acts}</li>`;
   }
 
@@ -119,17 +134,22 @@ export class FilesPanel {
     for (const li of this.el.querySelectorAll<HTMLElement>("li[tabindex]")) {
       li.onclick = (e) => {
         const act = (e.target as HTMLElement).closest<HTMLElement>("[data-act]")?.dataset.act;
-        if (act === "plus") { e.stopPropagation(); this.newFile(li.dataset.project!, "part"); return; }
+        if (act === "plus") { e.stopPropagation(); this.newFile(li.dataset.project!, "design"); return; }
         if (act === "rename") { e.stopPropagation(); this.rename(li); return; }
         if (act === "more") { e.stopPropagation(); const r = (e.target as HTMLElement).getBoundingClientRect(); this.contextMenu(li, { x: r.left, y: r.bottom + 4 }); return; }
         if (li.classList.contains("editing")) return;
         if (li.dataset.project !== undefined && !li.dataset.path) { this.toggle(li.dataset.project); return; }
         const path = li.dataset.path;
         if (!path) return;
+        if (li.dataset.part) li.focus();
         if (li.dataset.kind === "export" || li.dataset.kind === "print") this.host.download(path);
         else this.host.open(path);
       };
       li.oncontextmenu = (e) => { e.preventDefault(); li.focus(); this.contextMenu(li, { x: e.clientX, y: e.clientY }); };
+      if (li.dataset.part) {
+        li.onmouseover = () => this.host.hoverPart(li.dataset.path!, li.dataset.part!);
+        li.onmouseleave = () => this.host.hoverPart(li.dataset.path!, null);
+      }
       li.onkeydown = (e) => {
         if (li.classList.contains("editing")) return;
         if (e.key === "Enter") { e.preventDefault(); li.click(); }
@@ -164,12 +184,18 @@ export class FilesPanel {
     const ws = this.host.workspace();
     if (!ws) return;
     const path = li.dataset.path;
-    if (path) {
+    if (path && li.dataset.part) {
+      const part = li.dataset.part;
+      menu(at, [{ header: `${part} · part of ${baseOf(path)}`, items: [
+        { label: "Open", icon: "part", run: () => this.host.open(path) },
+        { label: "Rename", icon: "rename", key: "f2", run: () => this.rename(li) },
+      ] }]);
+    } else if (path) {
       const kind = li.dataset.kind!;
       const items: MenuItem[] = [];
       if (kind === "export" || kind === "print") items.push({ label: "Download", icon: "download", run: () => this.host.download(path) });
-      else items.push({ label: "Open", icon: kind === "part" ? "part" : "code", run: () => this.host.open(path) });
-      if (kind === "part") items.push({ label: "Export STEP", icon: "download", run: () => this.host.exportPart(path, "step") }, { label: "Export STL", icon: "download", run: () => this.host.exportPart(path, "stl") });
+      else items.push({ label: "Open", icon: kind === "design" ? "part" : "code", run: () => this.host.open(path) });
+      if (kind === "design") items.push({ label: "Export STEP", icon: "download", run: () => this.host.exportPart(path, "step") }, { label: "Export STL", icon: "download", run: () => this.host.exportPart(path, "stl") });
       items.push("-");
       if (kind !== "config") items.push({ label: "Rename", icon: "rename", key: "f2", run: () => this.rename(li) }, { label: "Duplicate", icon: "copy", run: () => this.duplicate(path) });
       items.push({ label: "Copy path", icon: "copy", run: () => navigator.clipboard?.writeText(path) }, "-",
@@ -180,7 +206,7 @@ export class FilesPanel {
       const p = this.host.index().projects.find((x) => x.root === root);
       const n = this.host.paths().filter((x) => root === "" || x.startsWith(root + "/")).length;
       menu(at, [{ header: p?.name ?? root, items: [
-        { label: "New part", icon: "part", meta: "parts/", run: () => this.newFile(root, "part") },
+        { label: "New design", icon: "part", meta: "designs/", run: () => this.newFile(root, "design") },
         { label: "New shared code", icon: "fileCode", meta: ".py", run: () => this.newFile(root, "shared") },
         "-",
         { label: "Rename", icon: "rename", key: "f2", disabled: root === "", run: () => this.rename(li) },
@@ -198,7 +224,7 @@ export class FilesPanel {
     const project = idx.projects.find((p) => open && (p.root === "" || open.startsWith(p.root + "/"))) ?? idx.projects[0];
     const sections = [];
     if (project) sections.push({ header: `In ${project.name}`, items: [
-      { label: "New part", icon: "part" as IconName, meta: "parts/", run: () => this.newFile(project.root, "part") },
+      { label: "New design", icon: "part" as IconName, meta: "designs/", run: () => this.newFile(project.root, "design") },
       { label: "New shared code", icon: "fileCode" as IconName, meta: ".py", run: () => this.newFile(project.root, "shared") },
     ] });
     sections.push({ header: "In the workspace", items: [{ label: "New project…", icon: "folder" as IconName, run: () => this.host.newProject(),
@@ -208,12 +234,12 @@ export class FilesPanel {
 
   // --- New, rename, duplicate, delete ---------------------------------------------------------------------------
 
-  /** A new part (in parts/) or shared code file (in the project's folder): a row in the tree to type its name in. */
-  async newFile(root: string, kind: "part" | "shared") {
+  /** A new design (in designs/) or shared code file (in the project's folder): a row in the tree to type its name in. */
+  async newFile(root: string, kind: "design" | "shared") {
     if (!this.host.workspace()) return;
     this.expanded.add(root);
     this.render();
-    const folder = `${root ? `${root}/` : ""}${kind === "part" ? "parts/" : ""}`;
+    const folder = `${root ? `${root}/` : ""}${kind === "design" ? "designs/" : ""}`;
     const group = this.el.querySelector<HTMLElement>(`li.group[data-project="${CSS.escape(root)}"][data-group="${kind}"]`);
     const proj = this.el.querySelector<HTMLElement>(`li.project[data-project="${CSS.escape(root)}"]`);
     const temp = document.createElement("li");
@@ -222,12 +248,12 @@ export class FilesPanel {
     temp.innerHTML = `<span class="nochev"></span>${icon(ICON[kind])}<span class="tn"></span>`;
     if (group) {
       let last: Element = group;
-      while (last.nextElementSibling?.matches("li.file") && (last.nextElementSibling as HTMLElement).dataset.path?.startsWith(folder)) last = last.nextElementSibling;
+      while (last.nextElementSibling?.matches("li.file, li.part-row") && (last.nextElementSibling as HTMLElement).dataset.path?.startsWith(folder)) last = last.nextElementSibling;
       last.after(temp);
     } else (proj ?? this.el.lastElementChild ?? this.el).after(temp);
     const taken = new Set(this.host.paths());
-    let base = kind === "part" ? "part" : "shared";
-    for (let i = 2; taken.has(`${folder}${base}.py`); i++) base = `${kind === "part" ? "part" : "shared"}${i}`;
+    let base = kind === "design" ? "design" : "shared";
+    for (let i = 2; taken.has(`${folder}${base}.py`); i++) base = `${kind === "design" ? "design" : "shared"}${i}`;
     const name = await inlineName(temp, {
       value: base, suffix: ".py",
       check: (n) => !n ? "Type a name." : !PY_NAME.test(n) ? "Names of Python files are Python names: letters, digits and _ (no - or spaces, not starting with a digit), so other files can import them."
@@ -236,15 +262,21 @@ export class FilesPanel {
     });
     temp.remove();
     if (!name) return;
-    const text = kind === "part" ? this.host.newPartSource(name) : `"""Shared code for the parts of this project: import it with \`from ${name} import ...\`."""\n`;
+    const text = kind === "design" ? this.host.newDesignSource(name) : `"""Shared code for the designs of this project: import it with \`from ${name} import ...\`."""\n`;
     await this.host.create(`${folder}${name}.py`, text);
-    message(`Created ${folder}${name}.py${kind === "part" ? ": press S to sketch" : ""}`);
+    message(`Created ${folder}${name}.py${kind === "design" ? ": press S to sketch" : ""}`);
   }
 
-  /** Rename a file or a project in its row. */
+  /** Rename a file, a project or a design's part in its row. */
   async rename(li: HTMLElement) {
     const ws = this.host.workspace();
     if (!ws || li.classList.contains("editing")) return;
+    if (li.dataset.part) {
+      const [path, part] = [li.dataset.path!, li.dataset.part];
+      const row = () => this.el.querySelector<HTMLElement>(`li.part-row[data-path="${CSS.escape(path)}"][data-part="${CSS.escape(part)}"]`);
+      this.host.renamePart(path, part, row);
+      return;
+    }
     const path = li.dataset.path ?? li.dataset.project;
     if (!path || li.dataset.kind === "config") return;
     const isProject = !li.dataset.path;
@@ -263,7 +295,7 @@ export class FilesPanel {
     if (taken.has(to) || (await ws.exists(to))) { message(`${to} already exists.`, { error: true }); return; }
     try { await ws.rename(path, to); }
     catch (e) { message(`Couldn't rename: ${(e as Error).message}`, { error: true }); return; }
-    const fixed = py && li.dataset.kind === "part" ? await this.fixImports(path, to) : 0;
+    const fixed = py && li.dataset.kind === "design" ? await this.fixImports(path, to) : 0;
     await this.host.moved(path, to);
     await this.host.refresh();
     message(`Renamed to ${name}${ext}${fixed ? ` · ${plural(fixed, "import")} updated` : ""}`, { action: "Undo", run: async () => {
@@ -275,7 +307,7 @@ export class FilesPanel {
     } });
   }
 
-  /** After renaming a part: `from parts.old import …` / `import parts.old` in the project's files follow it. */
+  /** After renaming a design: `from designs.old import …` / `import designs.old` in the project's files follow it. */
   private async fixImports(from: string, to: string): Promise<number> {
     const ws = this.host.workspace()!;
     const idx = this.host.index();

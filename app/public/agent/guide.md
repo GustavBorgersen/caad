@@ -66,8 +66,8 @@ with box:                                             # back to the box: a hole 
 - A part with only sketches or planes is listed with "(no solid yet)" in `get_timeline`. When the user deletes a feature and its part is left with nothing, or only with named sketches and planes that other parts use, CAAD removes the part's blocks and moves each of those to just before its first use; an emptied `with box:` goes too.
 - Selectors name their part: `lid.faces()` are the lid's faces only, wherever the lid's features are in the file.
 - In a snippet each part's builder is there by its name (`box.part`, `lid.part`), and `part` is all of them together.
-- The user sees a design's parts in a list above the timeline, each in its colour, and can hide them in the view (a `render` of the open part shows only the visible ones; `get_selection` names each item's part). Renaming a part (<kbd>F2</kbd> in that list) renames its block and every use of it in the design; to rename one yourself, change `as old`, `with old:` and every `old.` the same way.
-- Files live in **projects**: folders with a `pyproject.toml` (`[tool.caad]`). Parts go in `<project>/parts/`. Parameters shared by several parts go in a module of the project, e.g. `<project>/params.py` with `wall = 3`, and parts import them: `from params import wall` — the project's folder is the import root. `list_parts` shows the layout.
+- The user sees a design's parts in a list above the timeline, each in its colour, and can hide them in the view (a `render` of the open part shows only the visible ones; `get_selection` names each item's part). The Files tree shows each design's parts under it too. Renaming a part (<kbd>F2</kbd> in that list or the tree) renames its block and every use of it in the design; to rename one yourself, change `as old`, `with old:` and every `old.` the same way.
+- Files live in **projects**: folders with a `pyproject.toml` (`[tool.caad]`). Designs go in `<project>/designs/`. Parameters shared by several designs go in a module of the project, e.g. `<project>/params.py` with `wall = 3`, and designs import them: `from params import wall` — the project's folder is the import root. `list_parts` shows the layout, each design with its parts. The bundled examples (`caad-examples/`) include `designs/snap_box.py`: a box and its snap-fit lid as one design, drawn closed, sizes in `params.py`.
 - Separate features with a blank line, as CAAD does when it adds one: each feature is its own paragraph, like a row in the timeline.
 - Keep one feature per statement, directly inside the block: a sketch block, an extrude, a fillet, a `Locations` block with holes. A `with BuildSketch()` / `with Locations()` block counts as one feature together with what is inside it. Don't hide features in functions or loops unless the user asks.
 - Use parameters for dimensions the user may want to change. Units are millimetres.
@@ -351,7 +351,7 @@ with BuildPart() as plate:
 
 ## Checking your work: snippets and renders
 
-`run_snippet` runs Python in the page's kernel and changes nothing. `from build123d import *` is done; the open part's names after its last build are there (its builder, its parameters), `part` is its shape, and `load_part("<workspace path>")` builds any other part file (*Several parts*). The last expression's value is returned; shapes are summarised (type, volume, bounding box).
+`run_snippet` runs Python in the page's kernel and changes nothing. `from build123d import *` is done; the open part's names after its last build are there (its builder, its parameters), `part` is its shape, and `load_part("<workspace path>", "<part>")` builds a part of any design (*Several parts*). The last expression's value is returned; shapes are summarised (type, volume, bounding box).
 
 ```python snippet
 top = bracket.faces().sort_by(Axis.Z)[-1]       # try a selector before using it
@@ -365,7 +365,7 @@ part.bounding_box().size                         # the open part's size
 | :-- | :-- |
 | `view` | `current` (the user's camera; with nothing else it shows exactly what the user sees, selection and highlights included), `iso`, `front`, `back`, `top`, `bottom`, `left`, `right` |
 | `path` | Another part file, by its workspace path, without opening it |
-| `snippet` | Code whose last expression is a shape or a list of shapes, e.g. `[part, Location((0, 0, 44), (180, 0, 0)) * load_part("box/parts/lid.py")]`. Each shape gets its own colour, in order: grey, sand, sage, rose, mist |
+| `snippet` | Code whose last expression is a shape or a list of shapes, e.g. `[part, Location((0, 0, 44), (180, 0, 0)) * load_part("box/designs/box.py", "lid")]`. Each shape gets its own colour, in order: grey, sand, sage, rose, mist |
 | `section` | `{"plane": "XY" \| "XZ" \| "YZ", "offset": mm}`: cuts through the middle of what's framed (plus the offset) and keeps the half whose cut faces the camera. Cut faces are a flat fill in a contrasting shade (dark in the light theme, light in the dark one). For walls, grooves, ridges, fits |
 | `region` | `[x0, y0, z0, x1, y1, z1]`: frames that box, for small details |
 | `zoom` | `2` = twice as close as fitting everything |
@@ -375,11 +375,11 @@ Render after every change to the shape, from a view where the change is visible:
 
 ## Several parts: fit and clearance
 
-Parts that fit together (a box and its lid, a shaft and its bearing) are in one design or in separate files. In one design, check them directly: `(box.part & lid.part).volume`, `box.part.distance_to(lid.part)`. For parts in other files, use `load_part` in a snippet: `load_part(path)` builds a part file of the workspace (a workspace path, as `list_parts` shows it, written as a plain string) with its own project's shared code, and returns its shape. Place copies with `Location((x, y, z), (rx, ry, rz)) * shape` (mm, then degrees about X, Y and Z); the original stays where it was modelled.
+Parts that fit together (a box and its lid, a shaft and its bearing) are in one design or in separate files. In one design, check them directly: `(box.part & lid.part).volume`, `box.part.distance_to(lid.part)`. For parts in other files, use `load_part` in a snippet: `load_part(path, part)` builds a design of the workspace (a workspace path, as `list_parts` shows it, written as a plain string) with its own project's shared code, and returns the shape of its part `part` (without a name: its first part). Place copies with `Location((x, y, z), (rx, ry, rz)) * shape` (mm, then degrees about X, Y and Z); the original stays where it was modelled.
 
 ```python snippet
-bracket = load_part("caad-examples/parts/bracket.py")
-plate = load_part("caad-examples/parts/plate.py")
+bracket = load_part("caad-examples/designs/bracket.py")
+plate = load_part("caad-examples/designs/plate.py")
 
 on_top = Location((0, -10, 8)) * plate              # the plate laid on the bracket's base
 print("overlap:", round((bracket & on_top).volume, 2), "mm³")   # 0: they don't collide
@@ -391,14 +391,21 @@ print("gap:", round(bracket.distance_to(on_top), 3), "mm")      # 0 when touchin
 - **Moving parts and snap fits**: move one part along its path in steps and watch the overlap; where it starts, the parts collide. A snap-fit lid should overlap 0 when closed and a little on the way (that is how hard it snaps); pushing on a lid is a step along Z towards closed.
 
 ```python snippet
-plate = load_part("caad-examples/parts/plate.py")
+plate = load_part("caad-examples/designs/plate.py")
 for y in (-10, -5, 0, 5):                            # slide the plate towards the bracket's wall
     moved = Location((0, y, 8)) * plate
     print(f"y = {y}: overlap {(part & moved).volume:.0f} mm³")
 ```
 
+```python snippet
+box = load_part("caad-examples/designs/snap_box.py", "box")
+lid = load_part("caad-examples/designs/snap_box.py", "lid")
+for z in (0, 1, 2, 3, 4):                            # lift the lid off: its ridges pass the box's walls
+    print(f"z = {z}: overlap {(box & Location((0, 0, z)) * lid).volume:.1f} mm³")
+```
+
 - **Look at it**: `render` with a `snippet` of the placed parts, and a `section` through the joint.
-- Selectors work on loaded parts as on any shape: `load_part("box/parts/lid.py").faces().sort_by(Axis.Z)[0]`.
+- Selectors work on loaded parts as on any shape: `load_part("box/designs/box.py", "lid").faces().sort_by(Axis.Z)[0]`.
 
 ## Common mistakes
 

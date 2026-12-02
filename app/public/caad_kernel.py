@@ -2455,30 +2455,33 @@ def render_part(src, filename="part.py", upto=None, files=None, section=None, re
 
 
 def _build_part(src, filename):
-    """The part a file builds (its BuildPart block's part, else its last Part), for load_part. Raises on errors."""
-    info = analyze(src, filename)
+    """The parts a design builds, for load_part: {name: shape} of its BuildPart blocks in file order (a file with no
+    block: its last Part, as {None: shape}). Raises on errors."""
     ns = {"__name__": "__caad__", "__file__": filename}
     import linecache
     linecache.cache[filename] = (len(src), None, src.splitlines(True), filename)
     _forget_project_modules()
     exec(compile(src, filename, "exec"), ns)
-    builder = ns.get(info["part"]) if info["part"] else None
-    shape = builder.part if isinstance(builder, BuildPart) else _last_part(ns)
-    if shape is None:
+    names = [name for _, name, new in _part_blocks(ast.parse(src)) if new and name]
+    shapes = {n: ns[n].part for n in names if isinstance(ns.get(n), BuildPart) and ns[n].part is not None}
+    if not names and _last_part(ns) is not None:
+        shapes[None] = _last_part(ns)
+    if not shapes:
         raise ValueError(f"{filename} builds no part")
-    return shape
+    return shapes
 
 
 def _part_loader(parts):
-    """load_part(path) for snippets: builds a part file of the workspace, with its own project's shared code.
+    """load_part(path, part=None) for snippets: builds a design of the workspace, with its own project's shared code.
     `parts` maps workspace paths to {"src", "files"}; the page reads the files the snippet names."""
     parts = dict(parts or {})
     built = {}
 
-    def load_part(path):
-        """The part a file builds, by its workspace path (as list_parts shows it), e.g. load_part("box/parts/lid.py")."""
+    def load_part(path, part=None):
+        """A part of a design, by the design's workspace path (as list_parts shows it) and the part's name, e.g.
+        load_part("box/designs/box.py", "lid"); without a name, the design's first part."""
         if path in built:
-            return built[path]
+            return _pick(path, built[path], part)
         entry = parts.get(path)
         if entry is None:
             known = ", ".join(sorted(parts)) or "none"
@@ -2497,7 +2500,15 @@ def _part_loader(parts):
             if solves is not None:
                 caad.solves[:] = solves
         built[path] = shape
-        return shape
+        return _pick(path, shape, part)
+
+    def _pick(path, shapes, part):
+        if part is None:
+            return next(iter(shapes.values()))
+        if part not in shapes:
+            raise ValueError(f"load_part({path!r}, {part!r}): {path} has no part {part!r} with a solid; its parts: "
+                             + (", ".join(str(n) for n in shapes) or "none"))
+        return shapes[part]
 
     return load_part
 

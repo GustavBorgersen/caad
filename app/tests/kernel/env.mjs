@@ -10,7 +10,7 @@ import { STUBS } from "../../src/kernel-stubs.ts";
 const APP = new URL("../../", import.meta.url);
 /** A file's text, by its path from the repository root. */
 export const read = (path) => readFileSync(new URL(`../${path}`, APP), "utf8");
-export const example = (f) => read(`examples/caad-examples/parts/${f}`);
+export const example = (f) => read(`examples/caad-examples/designs/${f}`);
 
 await fetchKernel({ log: (m) => console.error(m) });
 const lock = JSON.parse(readFileSync(new URL("kernel-lock.json", APP), "utf8"));

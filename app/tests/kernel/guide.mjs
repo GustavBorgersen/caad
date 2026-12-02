@@ -17,11 +17,11 @@ describe("agent helpers", () => {
     const blocks = [...read("app/public/agent/guide.md").matchAll(/```python snippet\r?\n([\s\S]*?)```/g)].map((m) => m[1]);
     check(blocks.length >= 3, `the guide has snippet examples (${blocks.length})`);
     const files = { "params.py": read("examples/caad-examples/params.py") };
-    for (const f of ["bracket.py", "plate.py", "pump_body.py"]) files[`parts/${f}`] = example(f);
-    const parts = Object.fromEntries(Object.entries(files).filter(([p]) => p.startsWith("parts/"))
+    for (const f of ["bracket.py", "plate.py", "pump_body.py", "snap_box.py"]) files[`designs/${f}`] = example(f);
+    const parts = Object.fromEntries(Object.entries(files).filter(([p]) => p.startsWith("designs/"))
       .map(([p, src]) => [`caad-examples/${p}`, { src, files }]));
     call("set_project", files);
-    call("run", example("bracket.py"), "caad-examples/parts/bracket.py");
+    call("run", example("bracket.py"), "caad-examples/designs/bracket.py");
     for (const [i, code] of blocks.entries()) {
       const r = call("snippet", code, parts);
       check(!r.error, `guide snippet ${i + 1} runs`, r.error);

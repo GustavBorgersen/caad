@@ -31,7 +31,7 @@ step("the first visit shows the start page; Explore the examples opens them", as
   check(await page.evaluate(() => getComputedStyle(document.getElementById("rail")).display === "none" && document.body.classList.contains("no-workspace")), "no rail while nothing is open");
   await page.click("#start [data-examples]");
   await app.built();
-  check(await page.evaluate(() => document.getElementById("start").hidden && window.caad.state.path === "caad-examples/parts/bracket.py"), "the examples open on their first part");
+  check(await page.evaluate(() => document.getElementById("start").hidden && window.caad.state.path === "caad-examples/designs/bracket.py"), "the examples open on their first part");
   check(await page.evaluate(() => localStorage.getItem("caad.last")) === "examples", "and next time CAAD opens them directly");
 });
 
@@ -155,7 +155,7 @@ step("deleting a feature happens at once, with Undo in the message", async () =>
 
 step("the agent's change is marked in the timeline until you change the file", async () => {
   const g = await gen();
-  const r = await page.evaluate(() => window.caad.agents.handlers.edit_part({ path: "caad-examples/parts/bracket.py", old_text: "radius=5)", new_text: "radius=4)" }));
+  const r = await page.evaluate(() => window.caad.agents.handlers.edit_part({ path: "caad-examples/designs/bracket.py", old_text: "radius=5)", new_text: "radius=4)" }));
   check(r.content[0].text.includes("built OK"), "the agent's edit builds", r.content[0].text);
   await waitBuild(g).catch(() => {});
   const marked = await page.$$eval("#timeline .feature", (rows) => rows.filter((li) => li.querySelector(".mark-agent")).map((li) => li.querySelector(".label").textContent));
@@ -306,16 +306,16 @@ step("undo: the code's own undo never reaches another file; undoing a deletion r
   const read = (p) => page.evaluate((x) => window.caad.state.workspace.read(x), p);
   const ctrl = async (k) => { await page.keyboard.down("Control"); await page.keyboard.press(k); await page.keyboard.up("Control"); };
   let g = await gen();
-  await page.evaluate(() => window.caad.openPart("caad-examples/parts/plate.py"));
+  await page.evaluate(() => window.caad.openPart("caad-examples/designs/plate.py"));
   await waitBuild(g);
-  const plate = await read("caad-examples/parts/plate.py");
+  const plate = await read("caad-examples/designs/plate.py");
   await page.evaluate(() => window.caad.editor.view.focus());
   await ctrl("z"); // in the code: there is nothing typed to undo here
   await sleep(1500); // a save after typing would come by now
-  check((await code()) === plate && (await read("caad-examples/parts/plate.py")) === plate,
+  check((await code()) === plate && (await read("caad-examples/designs/plate.py")) === plate,
     "Ctrl+Z in the code after opening another part leaves it alone (it brought back the previous part's text and saved it here)");
   g = await gen();
-  await page.evaluate(() => window.caad.openPart("caad-examples/parts/bracket.py"));
+  await page.evaluate(() => window.caad.openPart("caad-examples/designs/bracket.py"));
   await waitBuild(g);
   // Rolled back to the hole (feature 5); delete feature 2: the rollback follows; Undo puts both back.
   g = await gen();

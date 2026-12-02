@@ -69,11 +69,11 @@ const dblclickFeature = async (index) => {
     catch (e) { if (i > 5 || !/detached|not clickable/.test(e.message)) throw e; await sleep(200); }
   }
 };
-/** A new part, named in the Files tree (New › New part, type its name, Enter). */
+/** A new design, named in the Files tree (New › New design, type its name, Enter). */
 const newPart = async (name) => {
   await page.click("#tab-files");
   await page.click("#new-menu");
-  await page.evaluate(() => [...document.querySelectorAll(".new-menu button.it")].find((b) => b.querySelector(".l").textContent === "New part").click());
+  await page.evaluate(() => [...document.querySelectorAll(".new-menu button.it")].find((b) => b.querySelector(".l").textContent === "New design").click());
   await page.waitForSelector("#parts .edit input", { timeout: 10_000 });
   await page.keyboard.type(name);
   await page.keyboard.press("Enter");
@@ -358,7 +358,7 @@ step("Tools: trim a rectangle's side, fillet a corner, a pattern and its count",
 
 step("the dimension tool; angles as drawn; typing while the mouse moves; dragging with an implied constraint", async () => {
   // A rectangle on the origin and a 30° wedge left of it; the perpendicular is implied (horizontal against a side).
-  const path = "caad-examples/parts/wedge.py";
+  const path = "caad-examples/designs/wedge.py";
   const g = await gen();
   await page.evaluate((p, s) => window.caad.applyCode(p, s), path, `from build123d import *
 from caad import Constrained
