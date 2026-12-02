@@ -131,6 +131,9 @@ export type BuildResult = {
 };
 
 export type Kind = "face" | "edge";
+
+/** export_part: the files (a part's name, or none for a design's assembly STEP), their size and what was left out. */
+export type ExportResult = { files: { part?: string | null; data: Uint8Array }[]; summary: NonNullable<BuildResult["summary"]>; skipped: string[] };
 /** What measure() gives for a selection of two or more (the angle only between flat faces or straight edges). */
 export type Measures = { distance?: number; angle?: number; total_area?: number; total_length?: number };
 /** A section for an offscreen render: the plane through the middle of the region (or the shapes) plus `offset`, keeping one side. */
@@ -301,9 +304,13 @@ export class Kernel {
     return this.call("set_project", [files]);
   }
 
-  /** The whole part built from `src` as a STEP or STL file (the view's model stays as it is); rejects if it doesn't build. */
-  exportPart(src: string, filename: string, format: "step" | "stl"): Promise<{ data: Uint8Array; summary: NonNullable<BuildResult["summary"]> }> {
-    return this.call("export_part", [src, filename, format]);
+  /**
+   * A design built from `src`, all its features (the view's model stays as it is), as STEP or STL files (docs/08):
+   * with `part` that part alone; without, STEP is one assembly (one file) and STL one file per part. `skipped` names
+   * parts with no solid, left out. Rejects if it doesn't build.
+   */
+  exportPart(src: string, filename: string, format: "step" | "stl", part?: string): Promise<ExportResult> {
+    return this.call("export_part", [src, filename, format, part]); // undefined becomes None (null would be JsNull)
   }
 
   /** The regions of the sketch a sketch field's expression uses (sk1.sketch or regions(sk1, ...)), in the latest build. */

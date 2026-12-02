@@ -2556,9 +2556,11 @@ def patch_param(src, name, expr):
     return "\n".join(lines)
 
 
-def export_part(src, filename, fmt):
-    """The whole part (all its features, even when the view is rolled back) as a STEP or STL file:
-    {"data": bytes, "summary": ...}. The view's model is left as it was."""
+def export_part(src, filename, fmt, part=None):
+    """A design, all its features (even when the view is rolled back), as STEP or STL files (docs/08, Export):
+    {"files": [{"part", "data"}], "summary", "skipped"}. With `part`: that part as drawn, one file. Without: STEP is
+    one file, the parts as labelled children of one assembly; STL is one file per part. `skipped` names the parts with
+    no solid, left out. The view's model is left as it was."""
     from build123d import export_step, export_stl
     writers = {"step": export_step, "stl": export_stl}
     if fmt not in writers:
@@ -2567,14 +2569,37 @@ def export_part(src, filename, fmt):
     try:
         r = run(src, filename)
         if not r["ok"]:
-            raise ValueError(f"The part doesn't build, so it can't be exported: {r['error']['message']}")
-        shape = globals()["_current"]["shape"]
-        if shape is None:
-            raise ValueError("The part has no shape to export yet.")
-        path = f"/tmp/caad-export.{fmt}"
-        writers[fmt](shape, path)
-        with open(path, "rb") as f:
-            return {"data": f.read(), "summary": r["summary"]}
+            raise ValueError(f"The design doesn't build, so it can't be exported: {r['error']['message']}")
+        parts = globals()["_current"]["parts"]  # [(name, shape)] of the parts with a solid, in file order
+        names = [p["name"] for p in r["timeline"]["parts"]] if r["timeline"] else []
+        if part is not None:
+            shape = next((sh for n, sh in parts if n == part), None)
+            if shape is None:
+                why = "has no solid yet" if part in names else "isn't a part of this design"
+                raise ValueError(f"{part} {why}, so it can't be exported; the design's parts: "
+                                 + (", ".join(str(n) for n in names) or "none"))
+            parts = [(part, shape)]
+        if not parts:
+            raise ValueError("The design has no solid to export yet.")
+        skipped = [] if part is not None else [n for n in names if n not in {name for name, _ in parts}]
+
+        def write(shape):
+            path = f"/tmp/caad-export.{fmt}"
+            writers[fmt](shape, path)
+            with open(path, "rb") as f:
+                return f.read()
+
+        for name, shape in parts:
+            shape.parent = None  # out of run's combined shape: a shape with a parent can't be written alone
+            if name:
+                shape.label = name  # the part's name in other CAD programs
+        if fmt == "step" and part is None and len(parts) > 1:
+            assembly = _combined(parts)
+            assembly.label = filename.rsplit("/", 1)[-1].removesuffix(".py")
+            files = [{"part": None, "data": write(assembly)}]
+        else:
+            files = [{"part": name, "data": write(sh)} for name, sh in parts]
+        return {"files": files, "summary": _summary(_combined(parts)), "skipped": skipped}
     finally:
         globals()["_current"] = before
 

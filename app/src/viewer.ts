@@ -667,6 +667,13 @@ export class Viewer {
   /** The parts' names, in the order of the mesh (their colours' order too). */
   get partNames(): (string | null)[] { return (this.data?.parts ?? []).map((p) => p.name); }
 
+  /** The part a picked face or edge belongs to (null for a sketch's region, or a file without named parts). */
+  partOf(pick: Pick): string | null {
+    if (pick.kind === "region") return null;
+    const i = (pick.kind === "face" ? this.facePart : this.edgePart)[pick.index];
+    return i === undefined ? null : this.partNames[i] ?? null;
+  }
+
   /** Draw only the parts not named here (hidden parts aren't picked either). Kept across rebuilds by the page. */
   setHiddenParts(names: Set<string>) {
     this.hiddenNames = new Set(names);

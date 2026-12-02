@@ -50,12 +50,13 @@
   },
   {
     "name": "export_part",
-    "description": "Export a part as STEP (exact geometry, for other CAD programs) or STL (a mesh, for slicers) into its project's exports/ folder (exports/<part>.step or .stl), where the user can download it. Exports the whole part, all features, even when the view is rolled back. A part in no project is downloaded in the user's browser instead. Opens the part first if `path` is another one.",
+    "description": "Export a design, or one of its parts, as STEP (exact geometry, for other CAD programs) or STL (a mesh, for slicers) into its project's exports/ folder, where the user finds it. With `part`: that part alone, as drawn, into exports/<design>/<part>.step or .stl. Without: STEP is one assembly file, exports/<design>.step, its parts named; STL is one file per part, exports/<design>/<part>.stl. Exports every feature, even when the view is rolled back; parts with no solid are left out. Opens the design first if `path` is another one.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "format": { "type": "string", "enum": ["step", "stl"] },
-        "path": { "type": "string", "description": "The part to export; default: the open part" }
+        "path": { "type": "string", "description": "The design to export; default: the open design" },
+        "part": { "type": "string", "description": "One part of the design to export alone (its name, as list_parts or get_timeline shows it); default: the whole design" }
       },
       "required": ["format"]
     }

@@ -37,7 +37,7 @@ The foundation everything else builds on: CAAD must be able to *read code back a
 | **Sketch and extrude as separate features** | **Done:** named private sketches (`sk1`); Done in the sketch editor adds only the sketch; *+ Extrude* / *+ Revolve* refer to it | 05 |
 | **Sketches v2** | **Done (06a–06d):** constrained sketches in code, solved by PlaneGCS in the page; the sketch editor with free drawing, snapping, constraints and dimensions (expressions); plain sketches converted when first edited. 06c done: part edges in sketches (`c.project`, the *Use* tool), trim, sketch fillet, mirror and patterns, choosing regions to extrude (`regions(sk1, …)`, clicked in the view); 06d done: Onshape-like dimensions (arrows, extension lines, angle arcs), drawn points as rings, the sketch's X/Y axes | [06](06-sketches.md) |
 | **Project structure and project browser** | **Done 2026-11-25:** a workspace with several projects (`pyproject.toml` with `[tool.caad]`), a browser by project and kind, shared code between a project's parts, *New project* | [07 — Project structure](07-project-structure.md) |
-| **Export** | **Done 2026-11-25:** STEP and STL into the project's `exports/` (or a download), and an `export_part` agent tool ([07](07-project-structure.md)) | 07 |
+| **Export** | **Done 2026-11-25:** STEP and STL into the project's `exports/`, and an `export_part` agent tool ([07](07-project-structure.md)); per part and per design since phase 2 step 5 ([08](08-parts-and-mates.md)) | 07 |
 | **Sketch planes and revolve axes** | **Done 2026-11-27:** a plane feature (`pl1 = Plane.XY.offset(10)`, rotated, or from the selected face; *+ Plane*) shown in the view and offered by *✎ Sketch*; revolve about a (construction) line of a sketch (`axis(sk1, line1)`, offered in the dialog's *Axis*): full freedom of position and angle. The rest of feature-model slice 3 | [05](05-feature-model.md) |
 | **Extrude and remove from faces** | **Done 2026-11-27:** extrude, cut or intersect the part's own faces (selected in the view, kept as a selector), not only sketches: `extrude(part.faces().sort_by(Axis.Z)[-1], amount=5)`. *+ Extrude* takes the selected faces; *Remove* and *Intersect* go into the part | 05 |
 | **Fast tests** | **Done 2026-11-27:** `npm test` runs the quick set in about 30 s (all the kernel tests in Node, the kernel booted once and shared, beside a UI smoke test); `npm run test:all` adds every UI suite and the bridge, each file with its own server and browser, in parallel (about 1.5 min). The Tests workflow runs the complete set on pull requests and releases | — |
@@ -71,7 +71,7 @@ It ships as small steps, each a complete pull request into `main` with the agent
 | **2 — Parts in the Timeline tab** | **Done 2026-12-01:** the parts list (name, colour, show/hide), part stripes on feature rows, renaming a part (<kbd>F2</kbd>) |
 | **3 — Making parts in the GUI** | **Done 2026-12-02:** the *Part* field in Extrude and Revolve: *New part* (named) writes a new block, another part moves the feature (and its sketch) into that part's block; also when editing, and `edit_feature` with `part` / `new_part` |
 | **4 — Designs folder and new examples** | **Done 2026-12-02:** `parts/` → `designs/`, parts under their design in the Files tree (open, mark, rename), *New design*, the examples in `designs/` with the snap-fit box and lid as one design; `load_part(path, part)` for the agent |
-| **5 — Export per part and design** | Right-click a part to export it, a design to export everything (STEP as one assembly, STL per part) |
+| **5 — Export per part and design** | **Done 2026-12-02:** right-click a part (parts list, Files tree, view) to export it alone into `exports/<design>/`; a design or the top bar's *Export*: STEP as one assembly with the parts named (`exports/<design>.step`), STL one file per part; `export_part` with `part` |
 | **6 — Import** (08b) | *Insert part*: parts of other designs (linked) and STEP files from outside CAAD (copied into `imports/`), used as is or built on |
 | **7 — Mate syntax** | The design brainstorm before mates |
 | **8+ — Mates** (08c) **and dragging** (08d) | Fastened, Revolute, Slider, Cylindrical, Ball as one-line `caad` helpers; placed after the run along the mate tree; a Fastened mate written when a part is drawn on another; the mate dialog (<kbd>M</kbd>); assembly STEP; dragging parts within their free directions, the value written on release |
@@ -106,7 +106,7 @@ A print job is its own file in the project's `print/` folder, opened in a slice 
 | 05 | [Feature model and code round-trip](05-feature-model.md) | Built |
 | 06 | [Sketches and constraints](06-sketches.md) | 06a–06d built |
 | 07 | [Project structure](07-project-structure.md) | Built |
-| 08 | [Parts and mates](08-parts-and-mates.md) | Agreed; build order in steps (2026-12-01); steps 1–4 built |
+| 08 | [Parts and mates](08-parts-and-mates.md) | Agreed; build order in steps (2026-12-01); steps 1–5 built |
 | 09 | [Design goals, layout and workflow](09-design-and-workflow.md) | Agreed |
 | 10 | [Visual system](10-visual-system.md) | Agreed (direction A); built in 1.5e and 1.5f |
 | 11 | [Slicing](11-slicing.md) | Stub; details before phase 4 |

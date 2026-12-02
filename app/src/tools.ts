@@ -17,8 +17,8 @@ export interface App {
   /** Save new source for a part, show it and rebuild. */
   applyCode(path: string, code: string): Promise<BuildResult | null>;
   note(message: string | null): void;
-  /** Export the open part as STEP or STL into its project's exports/ (the path), or download it if it's in no project. */
-  exportPart(format: "step" | "stl"): Promise<{ path?: string; bytes: number; summary: NonNullable<BuildResult["summary"]> }>;
+  /** Export the open design, or one of its parts, as STEP or STL into its project's exports/ (docs/08, Export). */
+  exportPart(format: "step" | "stl", part?: string): Promise<{ paths: string[]; bytes: number; summary: NonNullable<BuildResult["summary"]>; skipped: string[] }>;
   /** The open part's source as the user sees it. */
   source(): string;
 }
@@ -179,15 +179,17 @@ export function makeTools(app: App): Record<string, ToolHandler> {
       return text(`Feature ${feature} is now:\n${line}\n\n${describeBuild(app.path()!, r)}`, !!r && !r.ok);
     },
 
-    async export_part({ format, path }: { format: "step" | "stl"; path?: string }) {
+    async export_part({ format, path, part }: { format: "step" | "stl"; path?: string; part?: string }) {
       needProject();
       await needKernel();
       if (path && path !== app.path()) await app.openPart(path);
       needPart();
-      const r = await app.exportPart(format);
+      const r = await app.exportPart(format, part);
       const [x0, y0, z0, x1, y1, z1] = r.summary.bbox;
-      return text(`${r.path ? `Exported ${r.path}` : "Downloaded in the user's browser (the part is in no project)"}: ${format.toUpperCase()}, ` +
-        `${Math.ceil(r.bytes / 1000)} kB; the whole part (all features), ${fmt(x1 - x0)} × ${fmt(y1 - y0)} × ${fmt(z1 - z0)} mm.`);
+      const what = part ? `the part ${part} as drawn` : format === "step" ? "the whole design in one file, each part named" : "one file per part";
+      const left = r.skipped.length ? `\nLeft out (no solid): ${r.skipped.join(", ")}.` : "";
+      return text(`Exported ${r.paths.join(", ")}: ${format.toUpperCase()}, ${Math.ceil(r.bytes / 1000)} kB; ${what} (all features), ` +
+        `${fmt(x1 - x0)} × ${fmt(y1 - y0)} × ${fmt(z1 - z0)} mm.${left}`);
     },
 
     async read_part({ path }: { path: string }) {

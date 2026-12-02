@@ -30,7 +30,7 @@ export type FilesHost = {
   recents: () => Promise<(Recent & { ready: boolean })[]>;
   switchTo: (choice: { recent?: Recent; examples?: true; pick?: true }) => void;
   forget: (name: string) => void;
-  exportPart: (path: string, format: "step" | "stl") => void;
+  exportPart: (path: string, format: "step" | "stl", part?: string) => void;
   newDesignSource: (name: string) => string;
   /** A design's parts: from the open file's last build, else from its text as scanned. */
   parts: (path: string, scanned: string[]) => string[];
@@ -188,6 +188,9 @@ export class FilesPanel {
       const part = li.dataset.part;
       menu(at, [{ header: `${part} · part of ${baseOf(path)}`, items: [
         { label: "Open", icon: "part", run: () => this.host.open(path) },
+        { label: "Export STEP", icon: "download", meta: "this part", run: () => this.host.exportPart(path, "step", part) },
+        { label: "Export STL", icon: "download", meta: "this part", run: () => this.host.exportPart(path, "stl", part) },
+        "-",
         { label: "Rename", icon: "rename", key: "f2", run: () => this.rename(li) },
       ] }]);
     } else if (path) {
@@ -195,7 +198,7 @@ export class FilesPanel {
       const items: MenuItem[] = [];
       if (kind === "export" || kind === "print") items.push({ label: "Download", icon: "download", run: () => this.host.download(path) });
       else items.push({ label: "Open", icon: kind === "design" ? "part" : "code", run: () => this.host.open(path) });
-      if (kind === "design") items.push({ label: "Export STEP", icon: "download", run: () => this.host.exportPart(path, "step") }, { label: "Export STL", icon: "download", run: () => this.host.exportPart(path, "stl") });
+      if (kind === "design") items.push({ label: "Export STEP", icon: "download", meta: "one assembly", run: () => this.host.exportPart(path, "step") }, { label: "Export STL", icon: "download", meta: "one file per part", run: () => this.host.exportPart(path, "stl") });
       items.push("-");
       if (kind !== "config") items.push({ label: "Rename", icon: "rename", key: "f2", run: () => this.rename(li) }, { label: "Duplicate", icon: "copy", run: () => this.duplicate(path) });
       items.push({ label: "Copy path", icon: "copy", run: () => navigator.clipboard?.writeText(path) }, "-",
