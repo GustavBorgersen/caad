@@ -88,12 +88,14 @@ export function renderParts(el: HTMLElement, result: BuildResult | null, hidden:
   parts.forEach((p, i) => {
     const name = p.name!, off = hidden.has(name);
     const li = document.createElement("li");
-    li.className = `part${off ? " hidden-part" : ""}`;
+    li.className = `part${off ? " hidden-part" : ""}${p.empty ? " empty-part" : ""}`;
     li.dataset.part = name;
     li.tabIndex = 0;
     li.style.setProperty("--swatch", `var(${partToken(i)})`);
-    li.title = `${name}: hover to see it in the view · ${off ? "show it" : "hide it"} with the eye · F2 or double-click renames it · right-click for more`;
+    li.title = p.empty ? `${name}: no solid yet, only sketches or planes · F2 or double-click renames it · right-click for more`
+      : `${name}: hover to see it in the view · ${off ? "show it" : "hide it"} with the eye · F2 or double-click renames it · right-click for more`;
     li.innerHTML = `<span class="swatch"></span><span class="label"><span class="n tn">${esc(name)}</span></span><span class="marks">` +
+      `${p.empty ? '<span class="empty-note">no solid</span>' : ""}` +
       `${failing === name ? '<i class="mark-err" title="A feature of this part failed"></i>' : ""}` +
       `<button class="eye" title="${off ? "Show" : "Hide"} ${esc(name)}" aria-label="${off ? "Show" : "Hide"} ${esc(name)}" aria-pressed="${off}">${icon(off ? "eyeOff" : "eye")}</button></span>`;
     li.querySelector<HTMLButtonElement>(".eye")!.onclick = (e) => { e.stopPropagation(); h.toggle(name); };

@@ -83,6 +83,7 @@ m2 = fastened(lid, knob)
 - **Rename** (<kbd>F2</kbd>, or the context menu on a part in the parts list, the Files tree or the view) renames the block and every reference to it in the design (selectors, mates, `with lid:`). It also renames the `from designs.box import lid` lines in the project's other designs. This is doc 09's rename, applied to parts.
 - **Names are unique within a design.** Two designs can both have a `lid`.
 - **The Files tree shows a design's parts under it**, so a part can be exported, inserted elsewhere or renamed from there.
+- **A part without a solid** (only sketches or planes so far, or rolled back to before its first solid) stays in the parts list, greyed out with "no solid". **Deleting a part's last solid feature** when what is left (named sketches and planes) is only used by other parts removes the part: its block goes, and each of those moves to just before its first use. Undo brings it all back. Anything else left in the part, or its name used elsewhere, keeps it.
 
 ### Mates
 

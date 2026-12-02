@@ -255,3 +255,45 @@ with box:
     check(/made later/.test(err(later, 1, "extrude", { part: "b" })) && /no part nope/.test(err(later, 1, "extrude", { part: "nope" })), "a part made later, a part that isn't there");
   });
 });
+
+describe("a part without a solid: greyed in the list, removed on delete when other parts use what's left (docs/08)", () => {
+  const shared = `from build123d import *
+
+with BuildPart() as part1:
+    # the base outline
+    with BuildSketch(mode=Mode.PRIVATE) as sk1:
+        Rectangle(20, 10)
+    extrude(sk1.sketch, amount=5)
+
+with BuildPart() as part2:
+    extrude(sk1.sketch, amount=-5)
+
+with part1:
+    fillet(part1.edges(), 1)
+`;
+
+  test("deleting part1's last solid feature: its block goes, the sketch moves to part2 with its comment", () => {
+    const kept = call("delete_feature", shared, 1);
+    check(kept.includes("with BuildPart() as part1:") && /with part1:\n    fillet/.test(kept), "kept while part1's own fillet uses its name", kept);
+    const out = call("delete_feature", call("delete_feature", shared, 3), 1);
+    check(out === `from build123d import *
+
+with BuildPart() as part2:
+    # the base outline
+    with BuildSketch(mode=Mode.PRIVATE) as sk1:
+        Rectangle(20, 10)
+    extrude(sk1.sketch, amount=-5)
+`, "part1 and its emptied `with part1:` gone", out);
+    const r = run(out);
+    check(r.ok && r.timeline.parts.map((p) => p.name).join() === "part2" && near(r.summary.volume, 1000), "and it builds part2", r.timeline.parts);
+  });
+
+  test("kept: an unused sketch, or one only the part itself uses; greyed while it has no solid", () => {
+    const unused = shared.replace("    extrude(sk1.sketch, amount=5)\n", "    extrude(sk1.sketch, amount=5)\n    with BuildSketch(mode=Mode.PRIVATE) as sk2:\n        Circle(3)\n");
+    const out = call("delete_feature", call("delete_feature", unused, 4), 1);
+    check(out.includes("with BuildPart() as part1:") && out.includes("as sk2:"), "an unused sketch keeps the part", out);
+    const r = run(out);
+    check(r.ok && r.timeline.parts[0].empty === true && !r.timeline.parts[1].empty && parts(r).join() === "part2", "part1 is empty: no mesh", r.timeline.parts);
+    check(run(shared, 0).timeline.parts[0].empty === true && !run(shared, 1).timeline.parts[0].empty, "rolled back to its sketch: no solid yet");
+  });
+});
