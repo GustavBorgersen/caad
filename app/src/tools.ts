@@ -170,7 +170,8 @@ export function makeTools(app: App): Record<string, ToolHandler> {
       if (f.tier === "code") throw new Error(`Feature ${feature} (${f.label}) is plain code, not a feature with arguments: use edit_part.`);
       const src = await app.kernel.patchFeature(app.source(), feature, f.kind, changes);
       const r = await app.applyCode(app.path()!, src);
-      const line = src.split("\n").slice(f.line - 1, f.end).join("\n");
+      const g = r?.timeline?.features[feature] ?? f; // its lines now (changing its part moves it)
+      const line = src.split("\n").slice(g.line - 1, g.end).join("\n");
       return text(`Feature ${feature} is now:\n${line}\n\n${describeBuild(app.path()!, r)}`, !!r && !r.ok);
     },
 

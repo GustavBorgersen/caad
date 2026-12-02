@@ -157,6 +157,15 @@ def _choices(*pairs):
 _MODES = _choices((None, "Add"), ("Mode.SUBTRACT", "Remove"), ("Mode.INTERSECT", "Intersect"))
 _ALL_MODES = _MODES + _choices(("Mode.REPLACE", "Replace"), ("Mode.PRIVATE", "Private"))
 
+# The part an extrude or revolve builds (docs/08): one of the design's parts, or a new one named in "new_part".
+# Not call arguments: changing them moves the statement into another part's block (_change_part).
+NEW_PART = "<new>"
+_PART_FIELDS = [
+    {"name": "part", "label": "Part", "type": "choice", "pseudo": True},  # options: the parts made before it, New part
+    {"name": "new_part", "label": "Name", "type": "name", "pseudo": True, "show_if": {"part": NEW_PART}},
+]
+_RESULT = {"name": "mode", "label": "Result", "type": "choice", "options": _MODES, "hide_if": {"part": NEW_PART}}  # a new part starts empty
+
 
 def _num(expr):
     """An expression for a label: plain numbers get a unit."""
@@ -214,6 +223,7 @@ def _extrude_label(a, pending):
 FEATURE_TYPES = {
     "extrude": {
         "fields": [
+            *_PART_FIELDS,
             {"name": "to_extrude", "label": "Sketch or faces", "type": "sketch"},
             {"name": "until", "label": "End", "type": "choice",
              "options": _choices((None, "Depth"), ("Until.LAST", "Through all"), ("Until.NEXT", "Up to next"))},
@@ -225,18 +235,19 @@ FEATURE_TYPES = {
             {"name": "dir", "label": "Opposite direction", "type": "flip", "of": "to_extrude",
              "template": "-{}.faces()[0].normal_at()", "inward": {"mode": ["Mode.SUBTRACT", "Mode.INTERSECT"]}},
             {"name": "taper", "label": "Taper angle", "type": "number"},
-            {"name": "mode", "label": "Result", "type": "choice", "options": _MODES},
+            _RESULT,
         ],
         "sketch_arg": "to_extrude",
         "label": _extrude_label,
     },
     "revolve": {
         "fields": [
+            *_PART_FIELDS,
             {"name": "profiles", "label": "Sketch or faces", "type": "sketch"},
             {"name": "axis", "label": "Axis", "type": "choice",
              "options": _choices(("Axis.Z", "Z"), ("Axis.X", "X"), ("Axis.Y", "Y"))},
             {"name": "revolution_arc", "label": "Angle", "type": "number"},
-            {"name": "mode", "label": "Result", "type": "choice", "options": _MODES},
+            _RESULT,
         ],
         "sketch_arg": "profiles",
         "label": lambda a, p: ", ".join(x for x in [f"Revolve {_sketch_label(a.get('profiles')) or ', '.join(p)}".strip(),
@@ -702,6 +713,14 @@ def read_feature(src, index):
                      options=[{"expr": f"*points({g['name']})", "label": f"{g['name']} ({g['points']} point{'' if g['points'] == 1 else 's'})"}
                               for g in feats[:index] if g["kind"] == "sketch" and g["name"] and g.get("points")])
             continue
+        if f["name"] == "part":  # the parts this one can be in: those made before it in the file
+            made = [n for b, n, new in _part_blocks(ast.parse(src)) if new and (b.lineno < stmt.lineno or n == feat["part"])]
+            f.update(expr=feat["part"], value=None, error=None,
+                     options=[{"expr": n, "label": n} for n in made] + [{"expr": NEW_PART, "label": "New part"}])
+            continue
+        if f["name"] == "new_part":  # a new part's name, prefilled when New part is chosen
+            f.update(expr=None, prefill=_free_name(src, "part"), required=False)
+            continue
         arg = args.get(f["name"])
         f["expr"] = ast.get_source_segment(src, arg[0]) if arg else None
         f.update(_evaluate(f["expr"], env) if f["expr"] is not None else {"value": None, "error": None})
@@ -903,17 +922,22 @@ def _patch_one(src, index, name, expr):
 
 def patch_feature(src, index, kind, changes):
     """Source with feature `index`'s arguments changed: {name: expression, or None to remove}.
-    Only the changed arguments' text is touched. Refuses if the feature is no longer of `kind`."""
+    Only the changed arguments' text is touched. Refuses if the feature is no longer of `kind`.
+    An extrude's or revolve's "part" (a part's name, or NEW_PART with "new_part" its name) moves it (_change_part)."""
     before = analyze(src)["features"]
     if index >= len(before) or before[index]["kind"] != kind or before[index]["tier"] == "code":
         raise ValueError("The file changed: this feature isn't there any more. Close the dialog and try again.")
     out = src
-    changes = dict(changes)
+    changes = {k: v if isinstance(v, str) else None for k, v in dict(changes).items()}  # JS null arrives as JsNull
+    part, new_part = changes.pop("part", None), changes.pop("new_part", None)
     for name in sorted(changes, key=lambda n: n != "kind"):  # a hole's type first: the other fields follow it
-        expr = changes[name]
-        expr = expr if isinstance(expr, str) else None  # JS null arrives as JsNull
-
-        out = _patch_one(out, index, name, expr)
+        out = _patch_one(out, index, name, changes[name])
+    if new_part is not None and part in (None, NEW_PART):
+        out = _change_part(out, index, new_part.strip(), True)
+    elif part is not None and part != NEW_PART:
+        out = _change_part(out, index, part.strip(), False)
+    elif part == NEW_PART:
+        raise ValueError("Name the new part.")
     try:
         out = _ensure_caad_imports(out)
         after = analyze(out)["features"]
@@ -922,6 +946,119 @@ def patch_feature(src, index, kind, changes):
     if len(after) != len(before) or after[index]["kind"] != kind:
         raise ValueError("The change would alter other features; nothing was written.")
     return out
+
+
+def _change_part(src, index, part, new):
+    """Source with feature `index` (an extrude or revolve) in part `part` instead, at the same place in the timeline
+    (docs/08): a new part's block (`new`), else `with <part>:`. Its sketch goes along when it is the feature just
+    before it, in the same block, and nothing else uses it: a part's sketches are in its block."""
+    feats = analyze(src)["features"]
+    f = feats[index]
+    if f["kind"] not in ("extrude", "revolve"):
+        raise ValueError("Only an extrude or a revolve can change part.")
+    if not new and part == f["part"]:
+        return src
+    if "pending" in f:
+        raise ValueError("Without a sketch it uses its part's pending sketches: choose its sketch or faces first, then the part.")
+    nodes = _feature_nodes(ast.parse(src))
+    stmt, block, _ = nodes[index]
+    call = _call_of(stmt)
+    arg = call[2].get(FEATURE_TYPES[f["kind"]]["sketch_arg"]) if call else None
+    sketch = _sketch_name(ast.get_source_segment(src, arg[0])) if arg else None
+    prev = feats[index - 1] if index > 0 else None
+    if (sketch and prev and prev["name"] == sketch and prev["kind"] == "sketch" and nodes[index - 1][1] is block
+            and not any(sketch in g["refs"] for g in feats if g["index"] not in (index - 1, index))):
+        try:
+            return _move_to_part(src, index - 1, index, part, new)
+        except _WouldEmpty:  # the sketch stays, so its part keeps a feature
+            pass
+    return _move_to_part(src, index, index, part, new)
+
+
+class _WouldEmpty(ValueError):
+    pass
+
+
+def _move_to_part(src, first, last, part, new):
+    """Source with features first..last (statements in a row in one block) in part `part`, at the same place in the
+    timeline. They go into a block of their own (`with BuildPart() as part:` when `new`, else `with part:`), or the
+    neighbouring block when that is `part`'s. The block they leave is split around them: `with <its part>:` again for
+    the rest. Refused when it would leave a part without features, or `part` isn't made before them."""
+    tree = ast.parse(src)
+    blocks = _part_blocks(tree)
+    nodes = _feature_nodes(tree)
+    moved = [s for s, _, _ in nodes[first:last + 1]]
+    block, own = nodes[first][1], nodes[first][2]
+    if any(b is not block for _, b, _ in nodes[first:last + 1]):
+        raise ValueError("Those features are in different blocks: move them in the code.")
+    if new:
+        _check_new_name(tree, part)
+    else:
+        made = next((b for b, n, isnew in blocks if isnew and n == part), None)
+        if made is None:
+            raise ValueError(f"There is no part {part} in this file.")
+        if made.lineno > moved[0].lineno:
+            raise ValueError(f"{part} is made later in the file: a feature can only go into a part made before it.")
+    body = block.body
+    i0, i1 = body.index(moved[0]), body.index(moved[-1])
+    pre, post = body[:i0], body[i1 + 1:]
+    creates = next(isnew for b, _, isnew in blocks if b is block)
+    if not pre and not post and creates:
+        raise _WouldEmpty(f"That would leave {own} without features: move them in the code.")
+
+    lines = [ln if ln.endswith("\n") else ln + "\n" for ln in src.splitlines(True)]
+    seg = lambda a, b: "".join(lines[a:b])  # noqa: E731 - 0-based lines [a, b)
+    indent_of = lambda blk: lines[blk.body[0].lineno - 1][:blk.body[0].col_offset]  # noqa: E731
+    indent = indent_of(block)
+
+    def reindent(text, to):
+        return "".join(to + ln[len(indent):] if ln.startswith(indent) else ln for ln in text.splitlines(True))
+
+    def trim(text):
+        out = text.splitlines(True)
+        while out and not out[0].strip():
+            out.pop(0)
+        while out and not out[-1].strip():
+            out.pop()
+        return "".join(out)
+
+    # The moved statements' lines, with the comment lines right above them.
+    head_end = max(max(i.context_expr.end_lineno, i.optional_vars.end_lineno if i.optional_vars else 0) for i in block.items)
+    start, floor = moved[0].lineno - 1, pre[-1].end_lineno if pre else head_end
+    while start - 1 >= floor and lines[start - 1].strip().startswith("#"):
+        start -= 1
+    end = moved[-1].end_lineno
+    text = trim(seg(start, end))
+    rest = trim(seg(end, block.end_lineno))  # the features after them
+    at = tree.body.index(block)
+    before = tree.body[at - 1] if at > 0 else None
+    after = tree.body[at + 1] if at + 1 < len(tree.body) else None
+    is_target = lambda node: not new and any(b is node and n == part for b, n, _ in blocks)  # noqa: E731
+    target = f"with BuildPart() as {part}:\n" if new else f"with {part}:\n"
+    again = seg(block.lineno - 1, head_end) if creates else f"with {own}:\n"  # the block's start, for the features after
+    a, b = block.lineno - 1, block.end_lineno  # the lines replaced
+    if not pre:  # before the block: at the end of the part's block just before it, or a block of their own
+        if is_target(before):
+            a = before.lineno - 1
+            out = trim(seg(a, before.end_lineno)) + "\n" + reindent(text, indent_of(before))
+            out += seg(before.end_lineno, block.lineno - 1) if post else ""
+        else:
+            out = target + text + ("\n" if post else "")
+        if post:
+            out += again + rest
+    else:
+        out = trim(seg(block.lineno - 1, start))  # the block's start and the features before
+        if not post and is_target(after):  # at the start of the part's block just after it
+            b = after.end_lineno
+            first_line = after.body[0].lineno - 1
+            out += seg(block.end_lineno, first_line) + reindent(text, indent_of(after)) + "\n" + seg(first_line, b)
+        else:
+            out += "\n" + target + text + ("\n" + f"with {own}:\n" + rest if post else "")
+    result = seg(0, a) + out + seg(b, len(lines))
+    was, now = analyze(src)["features"], analyze(result)["features"]
+    if len(now) != len(was) or any(g["part"] != (part if first <= g["index"] <= last else w["part"]) for g, w in zip(now, was)):
+        raise ValueError("Moving it would change the timeline: move it in the code.")
+    return result
 
 
 def _free_sketch_name(src):
@@ -935,7 +1072,7 @@ def _create(kind, params):
     sig = _signature(kind)
     if sig is None:
         raise ValueError(f"Unknown feature type '{kind}'.")
-    fields = _fields(kind, sig)
+    fields = [f for f in _fields(kind, sig) if not f.get("pseudo")]
     params = {k: v for k, v in dict(params).items() if isinstance(v, str) and v.strip()}
     for name in params:
         if name not in sig.parameters:

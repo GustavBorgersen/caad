@@ -1,8 +1,8 @@
-// Several parts in one file (docs/08, phase 2 step 1): part blocks and `with <part>:`, every feature's part,
-// rollback across blocks, one mesh with each part's faces and edges, selection by part, and the feature tools
-// (insert, delete, rename, dialogs, holes, sketches, export) in any block.
+// Several parts in one file (docs/08, phase 2 steps 1 and 3): part blocks and `with <part>:`, every feature's part,
+// rollback across blocks, one mesh with each part's faces and edges, selection by part, the feature tools
+// (insert, delete, rename, dialogs, holes, sketches, export) in any block, and moving an extrude or revolve to a part.
 import { describe, test } from "node:test";
-import { call, check, near } from "./env.mjs";
+import { call, check, near, tryCall } from "./env.mjs";
 
 const design = `from build123d import *
 from caad import Constrained, points
@@ -174,5 +174,84 @@ describe("several parts: renaming a part", () => {
     let again = "";
     try { call("rename_part", design + "\nbox = None\n", "box", "base"); } catch (e) { again = e.message; }
     check(/assigned again on line/.test(again), "a part name assigned again", again);
+  });
+});
+
+describe("making parts: the Part field of extrude and revolve (docs/08, step 3)", () => {
+  const one = `from build123d import *
+
+with BuildPart() as box:
+    Box(60, 40, 25, align=(Align.CENTER, Align.CENTER, Align.MIN))
+
+    with BuildSketch(box.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:
+        Rectangle(60, 40)
+
+    fillet(box.edges().group_by(Axis.Z)[0], radius=1)
+`;
+  const added = call("insert_feature", one, 1, "extrude", { to_extrude: "sk1.sketch", amount: "10" });
+  const err = (...a) => tryCall("patch_feature", ...a).error ?? "";
+
+  test("the field: the part it's in, the parts made before it, New part with a free partN", () => {
+    const rf = call("read_feature", added.src, added.index);
+    const [part, name] = rf.fields;
+    check(part.name === "part" && part.expr === "box" && part.options.map((o) => o.expr).join() === "box,<new>", "box or New part", part);
+    check(name.name === "new_part" && name.type === "name" && name.prefill === "part1" && name.show_if.part === "<new>", "the name, prefilled", name);
+    check(rf.fields.find((f) => f.name === "mode").hide_if.part === "<new>", "no Result for a new part");
+    check(call("read_feature", design, 3).fields[0].options.map((o) => o.expr).join() === "box,lid,<new>", "the lid's extrude: both parts");
+    check(!call("read_feature", design, 0).fields.some((f) => f.name === "part"), "other features have no Part field");
+  });
+
+  test("New part in the middle of a block: the block is split; the sketch goes along", () => {
+    const out = call("patch_feature", added.src, added.index, "extrude", { part: "<new>", new_part: "lid", amount: "2" });
+    check(out === `from build123d import *
+
+with BuildPart() as box:
+    Box(60, 40, 25, align=(Align.CENTER, Align.CENTER, Align.MIN))
+
+with BuildPart() as lid:
+    with BuildSketch(box.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:
+        Rectangle(60, 40)
+
+    extrude(sk1.sketch, amount=2)
+
+with box:
+    fillet(box.edges().group_by(Axis.Z)[0], radius=1)
+`, "a new block between the box's features, the box again after it", out);
+    const r = run(out);
+    check(r.ok && parts(r).join() === "box,lid" && r.timeline.features.map((f) => f.part).join() === "box,lid,lid,box", "builds: the same timeline, two parts", r.error);
+    const back = call("patch_feature", out, 2, "extrude", { part: "box" });
+    check(back.includes("with BuildPart() as lid:\n    with BuildSketch") && back.includes("\nwith box:\n    extrude(sk1.sketch, amount=2)\n\n    fillet("),
+      "back to the box: into the box's next block; the sketch stays, so the lid keeps a feature", back);
+  });
+
+  test("at the end of the file; into the part's block just before", () => {
+    const end = call("insert_feature", one, null, "extrude", { to_extrude: "box.faces().sort_by(Axis.Z)[-1]", amount: "2" });
+    const out = call("patch_feature", end.src, end.index, "extrude", { new_part: "plate" });
+    check(out.endsWith("radius=1)\n\nwith BuildPart() as plate:\n    extrude(box.faces().sort_by(Axis.Z)[-1], amount=2)\n") && run(out).ok,
+      "a face of the box extruded as a new part (new_part alone is enough)", out.slice(-160));
+    const first = call("patch_feature", design, 3, "extrude", { part: "box" });
+    check(first.includes("as sk1:") && /with BuildPart\(\) as lid:\n    with BuildSketch[^]*?p1 = c\.point\(20, 0\)\n\nwith box:\n    extrude\(sk1\.sketch, amount=wall\)\n\nwith lid:\n    with Locations/.test(first),
+      "the lid's extrude to the box: the lid split around it, its sketch stays (the hole uses it)", first);
+    const r = run(first);
+    check(!r.ok && r.error.feature === 4, "and builds up to the lid's hole, which has no lid left to drill", r.error);
+    const prev = `from build123d import *\n\nwith BuildPart() as box:\n    Box(10, 10, 10)\n\nwith BuildPart() as lid:\n    # plate\n    extrude(box.faces().sort_by(Axis.Z)[-1], amount=2)\n\n    fillet(lid.edges(), radius=0.5)\n`;
+    check(call("patch_feature", prev, 1, "extrude", { part: "box" }) === `from build123d import *\n\nwith BuildPart() as box:\n    Box(10, 10, 10)\n\n    # plate\n    extrude(box.faces().sort_by(Axis.Z)[-1], amount=2)\n\nwith BuildPart() as lid:\n    fillet(lid.edges(), radius=0.5)\n`,
+      "the first feature of the lid: to the end of the box's block before it, with its comment");
+  });
+
+  test("a revolve; a part never left empty", () => {
+    const shaft = `from build123d import *\n\nwith BuildPart() as shaft:\n    with BuildSketch(Plane.XZ, mode=Mode.PRIVATE) as sk1:\n        Rectangle(5, 20, align=Align.MIN)\n\n    revolve(sk1.sketch, axis=Axis.Z)\n`;
+    const out = call("patch_feature", shaft, 1, "revolve", { new_part: "pin" });
+    check(out.endsWith("Align.MIN)\n\nwith BuildPart() as pin:\n    revolve(sk1.sketch, axis=Axis.Z)\n") && run(out).ok, "the sketch stays: the shaft would be empty without it", out);
+    check(/would leave lid without features/.test(err(`from build123d import *\n\nwith BuildPart() as box:\n    Box(1, 1, 1)\n\nwith BuildPart() as lid:\n    extrude(box.faces()[0], amount=1)\n`, 1, "extrude", { part: "box" })), "the only feature of a part");
+  });
+
+  test("refused: names that aren't free, no name, pending sketches, parts made later", () => {
+    check(/already used/.test(err(added.src, 2, "extrude", { part: "<new>", new_part: "box" })) && /build123d/.test(err(added.src, 2, "extrude", { new_part: "Cone" })), "a used name, a build123d name");
+    check(/Name the new part/.test(err(added.src, 2, "extrude", { part: "<new>" })), "New part without a name");
+    const pending = "from build123d import *\n\nwith BuildPart() as a:\n    with BuildSketch():\n        Circle(3)\n\n    extrude(amount=2)\n";
+    check(/pending sketches/.test(err(pending, 1, "extrude", { new_part: "b" })), "an extrude of pending sketches");
+    const later = "from build123d import *\n\nwith BuildPart() as a:\n    Box(1, 1, 1)\n\n    extrude(a.faces()[0], amount=1)\n\nwith BuildPart() as b:\n    Box(2, 2, 2)\n";
+    check(/made later/.test(err(later, 1, "extrude", { part: "b" })) && /no part nope/.test(err(later, 1, "extrude", { part: "nope" })), "a part made later, a part that isn't there");
   });
 });
