@@ -93,7 +93,7 @@ function statusLine(r: BuildResult | null, ms?: number) {
 
 // --- Building ---------------------------------------------------------------------------------------------------
 
-let treeParts = ""; // the open design's parts as the Files tree last showed them
+let treeParts: string | null = ""; // the open design's parts as the Files tree last showed them
 /** The open design's parts as listed (docs/08): those with a feature that makes a solid, from its last build, else its text. */
 const openParts = () => state.result?.timeline ? state.result.timeline.parts.filter((p) => p.name && p.solid).map((p) => p.name!) : solidParts(editor.text);
 
@@ -327,7 +327,9 @@ const files = new FilesPanel($("parts"), {
   forget: (name) => forgetFolder(name),
   exportPart: async (path, format, part) => { if (path !== state.path) await openPart(path); runExport(format, part); },
   newDesignSource: newPartSource,
-  parts: (path, scanned) => path === state.path ? openParts() : scanned,
+  // The open design's parts come from its build; until that's there (just opened: the editor may still hold the
+  // file before), the parts its text had when the workspace was scanned.
+  parts: (path, scanned) => path === state.path && state.result?.timeline ? openParts() : scanned,
   async renamePart(path, part, row) {
     if (path !== state.path) await openPart(path);
     const li = row();
@@ -467,6 +469,7 @@ async function openPart(path: string, rollback: number | null = null): Promise<B
   state.result = null;
   renderSelection($("selection"), []);
   files.render();
+  treeParts = null; // the tree shows the scanned parts now: the first build redraws it with the built ones
   crumb();
   $("file-name").textContent = path;
   const text = await state.workspace.read(path);
