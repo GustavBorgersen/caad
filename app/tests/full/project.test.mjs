@@ -100,6 +100,34 @@ step("a design imports the project's shared parameters; an edit to params.py reb
   await app.shot("project-1-browser.png");
 });
 
+step("the Parameters panel: the shared parameters a design imports, set in params.py from there; Undo; derived values as formulas (#34)", async () => {
+  await clickFile("caad-examples/designs/plate.py");
+  await page.evaluate(() => window.caad.setTab("timeline")); // the parameters are at the timeline's foot
+  await page.$eval("#param-params_py-plate_w", (i) => i.scrollIntoView());
+  const labels = await page.$$eval("#params .section-label", (l) => l.map((x) => x.textContent));
+  check(labels.some((t) => t.startsWith("From params.py")), "a section for params.py", labels);
+  check(await page.$eval("#param-params_py-plate_w", (i) => i.value) === "70", "plate_w is there, as set in params.py");
+  await page.click("#param-params_py-plate_w", { count: 3 });
+  await page.keyboard.type("80");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => { const b = window.caad.state.result?.summary?.bbox; return b && Math.abs(b[3] - b[0] - 80) < 1e-6 && !window.caad.kernel.buildInflight; }, { timeout: 30_000 });
+  check((await page.evaluate(() => window.caad.state.workspace.read("caad-examples/params.py"))).includes("plate_w = 80"), "params.py has plate_w = 80; the plate is 80 wide");
+  check(/plate_w = 80 in params\.py/.test(await app.message()), "the message says where", await app.message());
+  await page.evaluate(() => [...document.querySelectorAll("#messages button")].find((b) => b.textContent === "Undo").click());
+  await page.waitForFunction(() => { const b = window.caad.state.result?.summary?.bbox; return b && Math.abs(b[3] - b[0] - 70) < 1e-6 && !window.caad.kernel.buildInflight; }, { timeout: 30_000 });
+  check((await page.evaluate(() => window.caad.state.workspace.read("caad-examples/params.py"))).includes("plate_w = 70"), "Undo: 70 again in params.py and the plate");
+
+  const design = "from build123d import *\nfrom params import wall\n\nlip = 3\ntop = lip + wall\n\nwith BuildPart() as cup:\n    Box(10, 10, top)\n";
+  await builds("caad-examples/designs/cup.py", () => page.evaluate(async (src) => { await window.caad.state.workspace.write("caad-examples/designs/cup.py", src); await window.caad.refresh(); await window.caad.openPart("caad-examples/designs/cup.py"); }, design));
+  check(!!(await page.$("#param-lip")) && !(await page.$("#param-top")), "lip is a field; top isn't");
+  const formula = await page.$eval("#params .param.derived", (r) => ({ name: r.querySelector("label").textContent, formula: r.querySelector(".formula").textContent, value: r.querySelector(".val").textContent }));
+  check(formula.name === "top" && formula.formula === "lip + wall" && formula.value === "= 6", "top shows its formula and value", formula);
+  // the next steps open files from the tree, and count the designs: back to the plate, cup.py gone
+  await page.click("#tab-files");
+  await clickFile("caad-examples/designs/plate.py");
+  await page.evaluate(async () => { await window.caad.state.workspace.remove("caad-examples/designs/cup.py"); await window.caad.refresh(); });
+});
+
 step("export: the design's STEP as exports/<design>.step, its STL per part in exports/<design>/, listed under Exports", async () => {
   await clickFile("caad-examples/designs/bracket.py");
   await page.evaluate(() => { window.caad.state.upto = 1; }); // rolled back: the export is still the whole design

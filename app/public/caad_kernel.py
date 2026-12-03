@@ -2703,7 +2703,7 @@ def run(src, filename="part.py", upto=None):
     globals()["_current"] = {"ns": ns, "shape": shape, "part": info["part"], "parts": parts}
     return {"ok": error is None, "timeline": info, "upto": last, "error": error, "mesh": mesh,
             "sketches": _sketch_outlines(ns, feats, last), "planes": _plane_outlines(ns, feats, last, shape),
-            "summary": _summary(shape) if mesh else None, "params": _params(src, ns),
+            "summary": _summary(shape) if mesh else None, **_all_params(src, ns),
             "times": {"build": round(t1 - t0, 3), "mesh": round(t2 - t1, 3)}}
 
 
@@ -2823,14 +2823,94 @@ def _param_nodes(src):
     return out
 
 
-def _params(src, ns):
-    """Parameters with a number value (the parameters panel): name, expression, value, line."""
+def _params(src, ns, imported=()):
+    """Parameters with a number value (the parameters panel): name, expression, value, line, and `derived` when the
+    expression uses another parameter (its own or an imported one): its value follows from others (#34)."""
+    nodes = _param_nodes(src)
+    names = {n.targets[0].id for n in nodes} | set(imported)
     out = []
-    for n in _param_nodes(src):
+    for n in nodes:
         v = ns.get(n.targets[0].id)
         if isinstance(v, (int, float)) and not isinstance(v, bool):
-            out.append({"name": n.targets[0].id, "expr": ast.get_source_segment(src, n.value), "value": v, "line": n.lineno})
+            out.append({"name": n.targets[0].id, "expr": ast.get_source_segment(src, n.value), "value": v, "line": n.lineno,
+                        "derived": any(isinstance(x, ast.Name) and x.id in names for x in ast.walk(n.value))})
     return out
+
+
+def _all_params(src, ns):
+    """The parameters panel's lists: the design's own (`params`) and the shared ones it imports (`shared`); a
+    problem reading the project's modules never fails the build."""
+    try:
+        shared = _shared_params(src, ns)
+    except Exception:  # noqa: BLE001
+        shared = []
+    imported = {p["as"] for m in shared for p in m["params"]}
+    return {"params": _params(src, ns, imported), "shared": shared}
+
+
+def _shared_params(src, ns):
+    """The parameters a design imports from its project's modules (`from params import wall, ...`, or `*`), by
+    module (#34): [{"module", "path" (in the project), "params": [{name, as, expr, value, line, derived, used_by}]}].
+    A module with part blocks is a design (imported for its parts) and left out. `used_by`: the project's files that
+    import that parameter (the open design among them)."""
+    import os
+    users = None
+    out = []
+    for n in ast.parse(src).body:
+        if not (isinstance(n, ast.ImportFrom) and n.level == 0 and n.module):
+            continue
+        rel = n.module.replace(".", "/") + ".py"
+        path = os.path.join(_PROJECT_DIR, rel)
+        if not os.path.isfile(path):
+            continue
+        with open(path) as f:
+            msrc = f.read()
+        try:
+            mtree = ast.parse(msrc)
+        except SyntaxError:
+            continue
+        if _part_blocks(mtree):
+            continue
+        wanted = {a.name: a.asname or a.name for a in n.names}
+        if users is None:
+            users = _param_users()
+        mod_names = {x.targets[0].id for x in _param_nodes(msrc)}
+        params = []
+        for x in _param_nodes(msrc):
+            name = x.targets[0].id
+            if "*" not in wanted and name not in wanted:
+                continue
+            local = wanted.get(name, name)
+            v = ns.get(local)
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                params.append({"name": name, "as": local, "expr": ast.get_source_segment(msrc, x.value), "value": v,
+                               "line": x.lineno, "used_by": sorted(users.get((n.module, name), set()) | users.get((n.module, "*"), set())),
+                               "derived": any(isinstance(y, ast.Name) and y.id in mod_names for y in ast.walk(x.value))})
+        if params:
+            out.append({"module": n.module, "path": rel, "params": params})
+    return out
+
+
+def _param_users():
+    """{(module, name): {project files importing it}} over the project's .py files; `*` imports are under name "*"."""
+    import os
+    users = {}
+    for root, _, names in os.walk(_PROJECT_DIR):
+        for fname in names:
+            if not fname.endswith(".py"):
+                continue
+            full = os.path.join(root, fname)
+            rel = os.path.relpath(full, _PROJECT_DIR).replace("\\", "/")
+            try:
+                with open(full) as f:
+                    tree = ast.parse(f.read())
+            except (OSError, SyntaxError, UnicodeDecodeError):
+                continue
+            for n in tree.body:
+                if isinstance(n, ast.ImportFrom) and n.level == 0 and n.module:
+                    for a in n.names:
+                        users.setdefault((n.module, a.name), set()).add(rel)
+    return users
 
 
 def patch_param(src, name, expr):
