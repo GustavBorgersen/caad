@@ -14,7 +14,7 @@ import sys
 import time
 import traceback
 
-from build123d import Axis, BuildPart, BuildSketch, CenterOf, GeomType, Part, Plane
+from build123d import Axis, BuildPart, BuildSketch, CenterOf, GeomType, Part, Plane, SortBy
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRep import BRep_Tool
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
@@ -3133,6 +3133,33 @@ def _base_name(part=None, shape=None):
     return None
 
 
+def _cached_keys(env):
+    """group_by keys that compute each object's value once (a key function, which build123d rounds like its own):
+    finding a selector groups the same faces by the same keys many times, and a face's centre is slow to compute
+    (seconds per click on an imported part with a hundred faces). The values are build123d's own formulas, so the
+    groups are the same; the expressions are verified with build123d afterwards anyway."""
+    from build123d import Location
+    memo = {}
+
+    def keyed(key):
+        k = eval(key, env)
+        if isinstance(k, Axis):
+            inverse = k.location.inverse()
+            value = lambda obj: (inverse * Location(obj.center())).position.Z  # noqa: E731 - as ShapeList.group_by
+        else:
+            value = {SortBy.AREA: lambda o: o.area, SortBy.LENGTH: lambda o: o.length, SortBy.RADIUS: lambda o: o.radius}.get(k)
+            if value is None:
+                return k
+
+        def cached(obj):
+            slot = (key, id(obj))
+            if slot not in memo:
+                memo[slot] = value(obj)
+            return memo[slot]
+        return cached
+    return keyed
+
+
 def _candidates(kind, targets, objs, base):
     """Readable selector expressions that might pick exactly `targets` from `objs`."""
     coll = [(f"{base}.{kind}s()", objs)]
@@ -3152,6 +3179,7 @@ def _candidates(kind, targets, objs, base):
         keys.append("SortBy.RADIUS")
     env = _env()
     single = len(targets) == 1
+    keyed = _cached_keys(env)
 
     out = []
     for cexpr, cobjs in coll:
@@ -3159,7 +3187,7 @@ def _candidates(kind, targets, objs, base):
             out.append((cexpr, False))
         for key in keys:
             try:  # some keys don't apply to every collection (e.g. radius of a plane)
-                groups = cobjs.group_by(eval(key, env))
+                groups = cobjs.group_by(keyed(key))
             except Exception:  # noqa: BLE001
                 continue
             for i, g in enumerate(groups):
@@ -3177,7 +3205,7 @@ def _candidates(kind, targets, objs, base):
                         if key2 == key:
                             continue
                         try:
-                            sub = g.group_by(eval(key2, env))
+                            sub = g.group_by(keyed(key2))
                         except Exception:  # noqa: BLE001
                             continue
                         for j, h in enumerate(sub):
@@ -3211,11 +3239,12 @@ def select(kind, indices):
     base = _base_name(part, shape)
     if base:
         env = _env()
-        seen = set()
-        for expr, fragile in _candidates(kind, targets, objs, base):
-            if expr in seen:
-                continue
-            seen.add(expr)
+        # Verify the best candidates first (robust, then short) and stop at three: evaluating each one is slow on a
+        # large part. Fragile ones are only shown when no robust one works.
+        candidates = sorted(dict.fromkeys(_candidates(kind, targets, objs, base)), key=lambda c: (c[1], len(c[0])))
+        for expr, fragile in candidates:
+            if fragile and any(not x["fragile"] for x in selectors):
+                break
             try:  # verify: the expression must give exactly the selection
                 got = eval(expr, env)
             except Exception:  # noqa: BLE001
@@ -3223,9 +3252,8 @@ def select(kind, indices):
             got = got if isinstance(got, list) else [got]
             if _same_set(got, targets):
                 selectors.append({"expr": expr, "fragile": fragile})
-        selectors.sort(key=lambda s: (s["fragile"], len(s["expr"])))
-        robust = [s for s in selectors if not s["fragile"]]
-        selectors = (robust or selectors)[:3]  # show fragile ones only when nothing better exists
+                if len(selectors) == 3:
+                    break
         if not selectors and len(indices) > 1:
             # No common selector: a list of each item's own best selector.
             singles = [select(kind, [i])["selectors"][0] for i in indices]
