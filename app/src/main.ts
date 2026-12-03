@@ -327,7 +327,9 @@ const files = new FilesPanel($("parts"), {
   forget: (name) => forgetFolder(name),
   exportPart: async (path, format, part) => { if (path !== state.path) await openPart(path); runExport(format, part); },
   newDesignSource: newPartSource,
-  parts: (path, scanned) => path === state.path ? openParts() : scanned,
+  // The open design's parts come from its build; until that's there (just opened: the editor may still hold the
+  // file before), the parts its text had when the workspace was scanned.
+  parts: (path, scanned) => path === state.path && state.result?.timeline ? openParts() : scanned,
   async renamePart(path, part, row) {
     if (path !== state.path) await openPart(path);
     const li = row();

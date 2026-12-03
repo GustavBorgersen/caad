@@ -73,6 +73,18 @@ step("a design's parts in the tree: a click opens the design, hover marks the pa
   check(await exists("caad-examples/designs/snap_box.py"), "Delete on a part's row doesn't delete its design");
 });
 
+step("switching designs: the tree never shows the last design's parts under the new one", async () => {
+  await builds("caad-examples/designs/snap_box.py", () => page.evaluate(() => window.caad.openPart("caad-examples/designs/snap_box.py")));
+  // openPart redraws the tree before it has read the new file: look at it right then, in the same task.
+  const rows = await page.evaluate(() => {
+    window.caad.openPart("caad-examples/designs/bracket.py");
+    const of = (p) => [...document.querySelectorAll(`#parts li.part-row[data-path="caad-examples/designs/${p}"]`)].map((l) => l.dataset.part).join();
+    return { bracket: of("bracket.py"), snap_box: of("snap_box.py") };
+  });
+  check(rows.bracket === "bracket" && rows.snap_box === "box,lid", "at once: the bracket's own part under it, box and lid under the snap-fit box", rows);
+  await app.built();
+});
+
 step("a design imports the project's shared parameters; an edit to params.py rebuilds it", async () => {
   await clickFile("caad-examples/designs/plate.py");
   const plate = await page.evaluate(() => ({ ok: window.caad.state.result.ok, error: window.caad.state.result.error }));
