@@ -58,7 +58,7 @@ Typed parameter kinds: **number** (expression), **choice** (`Mode.SUBTRACT`, `Ax
 | Tier | What | Editing |
 | :-- | :-- | :-- |
 | **Feature types** | Statements matching a registered form (table below) | Tailored dialog: labelled fields, dependent fields, selection picking |
-| **Call features** | Any other statement that is a single build123d call: `Box(…)`, `Cylinder(…, mode=Mode.SUBTRACT)`, `mirror(…)` before it has a type | Generic dialog built from the call's signature: the arguments present, plus "add argument" for the others |
+| **Call features** | Any other statement that is a single build123d call: `Box(…)`, `Cylinder(…, mode=Mode.SUBTRACT)`, `mirror(…)` before it has a type; also one call inside `with Locations(...)` (#35), shown as *Box × 2* or *Cylinder at sk1* | Generic dialog built from the call's signature: the arguments present, plus "add argument" for the others; a call at positions also gets the holes' *At* field (the Locations arguments: a sketch's points or explicit positions) |
 | **Code features** | Everything else: `with Locations(…): Box(…)`, loops, assignments, calls of the user's own functions | The code panel, scrolled to the feature |
 
 Call features make most build123d code editable without a dialog per class — the pump body example is almost all primitives. Signatures come from the installed build123d with `inspect.signature` (functions directly, classes via `__init__`); verified for `extrude`, `revolve`, `fillet`, `chamfer`, `mirror`, `Hole`, `CounterBoreHole`, `Box`, `Cylinder`, `Rectangle` and `Circle`, with real names and defaults. The same signatures map **positional arguments** to their names (`extrude(None, 5)` → `to_extrude`, `amount`), for every tier.

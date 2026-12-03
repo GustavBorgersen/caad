@@ -24,7 +24,8 @@ describe("run", () => {
   test("the pump body: primitives and groups", () => {
     const r = call("run", pump, "pump_body.py");
     check(r.ok && statuses(r) === "ok,ok,ok,ok,ok,ok", "builds", JSON.stringify(r.error));
-    check(r.timeline.features.map((f) => f.kind).join() === "cylinder,cylinder,group,group,group,fillet", "feature kinds");
+    check(r.timeline.features.map((f) => f.kind).join() === "cylinder,cylinder,cylinder,box,group,fillet", "feature kinds: a call at positions is that call's (#35)");
+    check(r.timeline.features[2].label === "Cylinder at (0, 0, 18)" && r.timeline.features[3].label === "Box × 2", "labels: where it goes", [r.timeline.features[2].label, r.timeline.features[3].label]);
     check(r.timeline.features[4].label === "Polar: Cylinder", r.timeline.features[4].label);
   });
 

@@ -135,8 +135,16 @@ step("a call feature (Cylinder in the pump body): generic dialog, add an argumen
   check((await code()) === pumpBefore.replace("Cylinder(outer_r, height, align=(Align.CENTER, Align.CENTER, Align.MIN))", "Cylinder(outer_r, height, align=(Align.CENTER, Align.CENTER, Align.MIN), arc_size=180)"),
     "Add argument appends arc_size=180");
   await app.shot("feature-3-call.png");
-  // A code feature (with Locations(...): Cylinder(...)): no dialog, the code is shown.
+  // A call at positions (with Locations(...): Cylinder(...)): its dialog, with At first (#35).
   await dblclick(2);
+  await panelOpen();
+  const located = await page.$$eval("#feature-panel .row", (rows) => rows.map((r) => r.dataset.field));
+  check(located[0] === "locations" && ["radius", "height", "align", "mode"].every((f) => located.includes(f)), "At, then the cylinder's arguments", located);
+  await type("height", "16");
+  await ok();
+  check((await code()).includes("    with Locations((0, 0, 18)):\n        Cylinder(39.5, 16,"), "the cylinder's height changes, its position stays");
+  // A code feature (with PolarLocations(...): Cylinder(...)): no dialog, the code is shown.
+  await dblclick(4);
   await sleep(300);
   check(await page.$eval("#feature-panel", (p) => p.hidden) && /code/.test(await app.message()), "a code feature points to the code panel");
 });
