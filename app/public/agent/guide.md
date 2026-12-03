@@ -82,7 +82,7 @@ The baseline for every part you make or change.
 
 **Parameters carry the intent.**
 - Every dimension the user may change is a named parameter at the top (`inner_w`, `clearance`, not `w2`); values that follow from others are expressions (`outer_w = inner_w + 2 * wall`), never retyped numbers.
-- Dimensions shared by parts that fit together live in the project's `params.py`, so the parts can't drift apart.
+- Dimensions shared by parts that fit together live in the project's `params.py`, so the parts can't drift apart. The user sees them in the Parameters panel under *From params.py* and can change them there (it edits `params.py`); a parameter written as a formula of others (`inner_w = box_w - 2 * wall`) shows as its formula, so keep sizes the user tunes as plain values and derive the rest.
 - Centre symmetric parts on the origin; place features relative to parameters, not at magic coordinates.
 
 **Build in a sensible order**, so later features survive changes to earlier ones:

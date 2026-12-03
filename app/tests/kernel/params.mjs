@@ -43,3 +43,31 @@ describe("parameters", () => {
     }
   });
 });
+
+describe("the parameters panel: derived values and shared parameters (#34)", () => {
+  const params = "wall = 2\nbox_w = 60\ninner_w = box_w - 2 * wall  # derived\nlabel = 'x'\n";
+  const design = "from build123d import *\nfrom params import wall, box_w as width, inner_w\n\nlip = 3\ntop = lip + wall\nhalf = 10 / 2\n\nwith BuildPart() as box:\n    Box(width, inner_w, top)\n";
+  const other = "from build123d import *\nfrom params import *\n\nwith BuildPart() as lid:\n    Box(box_w, 10, wall)\n";
+  test("own parameters: derived when the expression uses another parameter, also an imported one", () => {
+    call("set_project", { "params.py": params, "designs/box.py": design, "designs/lid.py": other });
+    const r = call("run", design, "p/designs/box.py");
+    check(r.ok, "builds", r.error);
+    const own = Object.fromEntries(r.params.map((p) => [p.name, p.derived]));
+    check(own.lip === false && own.top === true && own.half === false, "lip a value, top from lip and wall, 10 / 2 still a value", own);
+  });
+  test("shared: the module's parameters the design imports, with alias, value, derived, and who uses them", () => {
+    const r = call("run", design, "p/designs/box.py");
+    check(r.shared.length === 1 && r.shared[0].module === "params" && r.shared[0].path === "params.py", "one module", r.shared);
+    const ps = Object.fromEntries(r.shared[0].params.map((p) => [p.name, p]));
+    check(Object.keys(ps).join() === "wall,box_w,inner_w", "the imported numbers, in the module's order (not label: a string)", Object.keys(ps));
+    check(ps.box_w.as === "width" && ps.box_w.value === 60 && ps.box_w.expr === "60" && ps.box_w.line === 2, "an alias, its value and line", ps.box_w);
+    check(ps.inner_w.derived && !ps.wall.derived, "inner_w follows from box_w and wall", ps);
+    check(ps.wall.used_by.join() === "designs/box.py,designs/lid.py" && ps.inner_w.used_by.join() === "designs/box.py,designs/lid.py", "used by: by name or by `*`", [ps.wall.used_by, ps.inner_w.used_by]);
+  });
+  test("a design imported for its parts isn't a parameter module; patch_param edits the module's text", () => {
+    call("set_project", { "params.py": params, "designs/box.py": design });
+    const uses = "from build123d import *\nfrom designs.box import box\nfrom params import wall\n\nwith BuildPart() as tray:\n    Box(10, 10, wall)\n";
+    check(call("run", uses, "p/designs/tray.py").shared.map((m) => m.module).join() === "params", "only params, not designs.box");
+    check(call("patch_param", params, "wall", "3") === params.replace("wall = 2", "wall = 3"), "the module's line changes, the rest stays");
+  });
+});

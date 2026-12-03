@@ -133,7 +133,10 @@ export type BuildResult = {
   planes: PlaneOutline[];
   summary: { type: string; faces: number; edges: number; bbox: number[]; volume?: number } | null;
   /** The part's number parameters (top-level assignments before its block): the parameters panel. */
-  params?: { name: string; expr: string; value: number; line: number }[];
+  /** The design's own parameters; `derived`: its expression uses other parameters (its value follows from them). */
+  params?: { name: string; expr: string; value: number; line: number; derived?: boolean }[];
+  /** Parameters the design imports from its project's modules (#34), by module; `path` is the module's file in the project. */
+  shared?: { module: string; path: string; params: { name: string; as: string; expr: string; value: number; line: number; derived: boolean; used_by: string[] }[] }[];
   times: { build: number; mesh: number };
   gen: number;
   preview?: boolean; // set by the page: built from unsaved source for the feature dialog

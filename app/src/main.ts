@@ -176,27 +176,70 @@ function showTimeline() {
 /** The part's parameters at the foot of the timeline: edit a value, and that line of the code changes. */
 function showParams(r: BuildResult) {
   const el = $("params");
-  const ps = r.params ?? [];
-  if (!ps.length) { el.replaceChildren(); return; }
+  const own = r.params ?? [], shared = r.shared ?? [];
+  if (!own.length && !shared.length) { el.replaceChildren(); return; }
   if (el.contains(document.activeElement)) return; // don't replace the field being typed in
-  el.innerHTML = `<div class="section-label">Parameters</div>` + ps.map((p) =>
-    `<div class="param" title="${esc(p.name)} = ${esc(p.expr)} (line ${p.line})"><label for="param-${esc(p.name)}">${esc(p.name)}</label>` +
-    `<input id="param-${esc(p.name)}" data-param="${esc(p.name)}" value="${esc(p.expr)}" spellcheck="false">` +
-    `${String(p.value) !== p.expr.trim() ? `<span class="val">= ${fmt(p.value)}</span>` : ""}</div>`).join("");
+  const self = state.path ? inProject(state.path) : "";
+  const id = (name: string, module?: string) => `param-${module ? `${module.replace(/\W/g, "_")}-` : ""}${name}`; // own: param-<name>
+  // A value is a field to type in; a derived one (its expression uses other parameters) shows its formula: changing
+  // the parameters it comes from changes it (#34). A click on the formula shows its line in the code.
+  const row = (p: { name: string; expr: string; value: number; line: number; derived?: boolean }, where: string, attrs: string, module?: string) => p.derived
+    ? `<div class="param derived" title="${esc(p.name)} = ${esc(p.expr)}: follows from other parameters (${where}line ${p.line})"><label>${esc(p.name)}</label>` +
+      `<button class="formula" data-line="${p.line}" ${attrs}>${esc(p.expr)}</button><span class="val">= ${fmt(p.value)}</span></div>`
+    : `<div class="param" title="${esc(p.name)} = ${esc(p.expr)} (${where}line ${p.line})"><label for="${esc(id(p.name, module))}">${esc(p.name)}</label>` +
+      `<input id="${esc(id(p.name, module))}" data-param="${esc(p.name)}" ${attrs} value="${esc(p.expr)}" spellcheck="false">` +
+      `${String(p.value) !== p.expr.trim() ? `<span class="val">= ${fmt(p.value)}</span>` : ""}</div>`;
+  el.innerHTML = (own.length ? `<div class="section-label">Parameters</div>` + own.map((p) => row(p, "", "")).join("") : "") +
+    shared.map((m) => {
+      const others = [...new Set(m.params.flatMap((p) => p.used_by))].filter((u) => u !== self).map((u) => designName(u));
+      return `<div class="section-label" title="Shared parameters: set in ${esc(m.path)}, changing one changes every design that uses it">From ${esc(m.path)}` +
+        `${others.length ? ` <span class="used">· also in ${esc(others.join(", "))}</span>` : ""}</div>` +
+        m.params.map((p) => row(p, `${m.path}, `, `data-module="${esc(m.path)}"`, m.path)).join("");
+    }).join("");
+  for (const btn of el.querySelectorAll<HTMLButtonElement>("button.formula")) {
+    btn.onclick = () => { if (!btn.dataset.module) { showCode(true); editor.markFeature([Number(btn.dataset.line), Number(btn.dataset.line)], true); } };
+    if (btn.dataset.module) btn.disabled = true; // a shared formula: edit it in its module
+  }
   for (const input of el.querySelectorAll<HTMLInputElement>("input[data-param]")) {
     const before = input.value;
     const commit = async () => {
       const expr = input.value.trim();
       if (!expr || expr === before || !state.path) return;
+      const name = input.dataset.param!, module = input.dataset.module;
       try {
-        const src = await kernel.patchParam(editor.text, input.dataset.param!, expr);
+        if (module) await setSharedParam(module, name, expr);
+        else await applyCode(state.path, await kernel.patchParam(editor.text, name, expr), `${name} = ${expr}`);
         input.classList.remove("bad");
-        await applyCode(state.path, src, `${input.dataset.param} = ${expr}`);
       } catch (e) { input.classList.add("bad"); say((e as Error).message.replace(/^\w*Error: /, ""), true); }
     };
     input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); input.blur(); } else if (e.key === "Escape") { input.value = before; input.blur(); } };
     input.onchange = commit;
   }
+}
+
+/**
+ * Set a shared parameter in its module (`params.py`: the module's file in the open design's project, #34): only that
+ * expression changes, the module's own history records it, the project's files go to the kernel and the design
+ * rebuilds. Every design that imports it changes too; the message says which, with Undo.
+ */
+async function setSharedParam(module: string, name: string, expr: string) {
+  const ws = state.workspace, open = state.path;
+  if (!ws || !open) return;
+  const root = projectOf(state.index, open)?.root;
+  const path = root ? `${root}/${module}` : module;
+  const before = await ws.read(path);
+  const after = await kernel.patchParam(before, name, expr);
+  history.record(path, before, after, `${name} = ${expr}`);
+  await ws.write(path, after);
+  await syncProject(open);
+  const r = await rebuild();
+  const users = (r?.shared ?? []).find((m) => m.path === module)?.params.find((p) => p.name === name)?.used_by ?? [];
+  const others = users.filter((u) => u !== inProject(open)).map((u) => designName(u));
+  message(`${name} = ${expr} in ${module}${others.length ? ` · also changes ${others.join(", ")}` : ""}`, { action: "Undo", run: async () => {
+    await ws.write(path, before);
+    history.record(path, after, before, `Undo ${name} = ${expr}`);
+    if (state.path) { await syncProject(state.path); await rebuild(); }
+  } });
 }
 
 // --- Selection ---------------------------------------------------------------------------------------------------
