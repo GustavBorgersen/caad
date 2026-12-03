@@ -38,6 +38,16 @@ describe("agent helpers", () => {
     check(/^NameError: .*undefined_name.*\(line 1\)$/.test(s3.error), s3.error);
   });
 
+  test("select and measure: picks the model doesn't have (a build replaced it) are left out, not an error (#49)", () => {
+    call("run", example("bracket.py"), "designs/bracket.py");
+    const edges = call("run", example("bracket.py"), "designs/bracket.py").mesh.edges.length;
+    const stale = [{ kind: "edge", index: 1 }, { kind: "edge", index: edges + 5 }];
+    check(JSON.stringify(call("measure", stale)) === "{}", "measure: no measurements");
+    const s = call("select", "edge", [1, edges + 5]);
+    check(s.items.length === 1 && s.items[0].index === 1, "select: only the pick that exists", s.items.map((i) => i.index));
+    check(call("select", "edge", [edges + 5]).items.length === 0, "select: none left, nothing selected");
+  });
+
   test("api_help: signatures, docs, members and close matches", () => {
     check(/: fillet\n\nfillet\(objects: /.test(call("api_help", "fillet")), "a function");
     check(call("api_help", "ShapeList.sort_by").includes("ShapeList.sort_by(self, sort_by:"), "a method");

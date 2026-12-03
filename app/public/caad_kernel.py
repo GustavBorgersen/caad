@@ -3194,6 +3194,9 @@ def select(kind, indices):
     if not cur or cur["shape"] is None:
         return {"items": [], "selectors": []}
     every = _objs(kind)
+    indices = [i for i in indices if 0 <= i < len(every)]  # a build may have replaced the model since the pick
+    if not indices:
+        return {"items": [], "selectors": []}
     targets = [every[i][0] for i in indices]
     items = [{"kind": kind, "index": i, "part": every[i][1], **(_face_info(t) if kind == "face" else _edge_info(t))}
              for i, t in zip(indices, targets)]
@@ -3237,11 +3240,15 @@ def select(kind, indices):
 def measure(picks):
     """Measurements between the selected faces and edges (picks: [{kind, index}]), for the selection's chip: two of
     them give their distance (the shortest between them), and the angle between two flat faces or two straight
-    edges; several of one kind give their total area or length. {gen}-free: the page asks right after select()."""
+    edges; several of one kind give their total area or length. {gen}-free: the page asks right after select().
+    Picks the current model doesn't have (a build replaced it since they were made) give no measurements."""
     cur = globals().get("_current")
     if not cur or cur["shape"] is None or not picks:
         return {}
-    objs = [(p["kind"], _objs(p["kind"])[p["index"]][0]) for p in picks]
+    every = {k: _objs(k) for k in ("face", "edge")}
+    if any(not 0 <= p["index"] < len(every[p["kind"]]) for p in picks):
+        return {}
+    objs = [(p["kind"], every[p["kind"]][p["index"]][0]) for p in picks]
     out = {}
     if len(objs) == 2:
         (ka, a), (kb, b) = objs

@@ -204,12 +204,18 @@ function showParams(r: BuildResult) {
 async function describeSelection(picks: { kind: Kind | "region"; index: number }[]) {
   const gen = state.result?.gen;
   const infos: SelectInfo[] = []; // faces and edges, from the kernel; sketch regions come from the view
-  for (const kind of ["face", "edge"] as Kind[]) {
-    const idx = picks.filter((p) => p.kind === kind).map((p) => p.index);
-    if (idx.length) infos.push(await kernel.select(kind, idx));
+  let measures: Awaited<ReturnType<Kernel["measure"]>> | undefined;
+  try {
+    for (const kind of ["face", "edge"] as Kind[]) {
+      const idx = picks.filter((p) => p.kind === kind).map((p) => p.index);
+      if (idx.length) infos.push(await kernel.select(kind, idx));
+    }
+    const parts = picks.filter((p): p is { kind: Kind; index: number } => p.kind !== "region");
+    measures = parts.length > 1 ? await kernel.measure(parts) : undefined;
+  } catch (e) { // e.g. a preview build replaced the model between the calls: a newer selection follows
+    if (gen === state.result?.gen) console.warn("Describing the selection failed:", e);
+    return;
   }
-  const parts = picks.filter((p): p is { kind: Kind; index: number } => p.kind !== "region");
-  const measures = parts.length > 1 ? await kernel.measure(parts) : undefined;
   if (gen !== state.result?.gen || infos.some((i) => i.gen !== gen) || (measures && measures.gen !== gen)) return; // the model changed meanwhile
   state.selection = infos;
   renderSelection($("selection"), infos, viewer.selectedRegions, measures, (state.result?.timeline?.parts?.length ?? 0) > 1);
