@@ -8,8 +8,8 @@ import { FilesPanel, PY_NAME } from "./files";
 import { History } from "./history";
 import { icon } from "./icons";
 import { Kernel, type BuildResult, type ExportResult, type Feature, type ImportChoices, type ImportSource, type Kind, type SelectInfo } from "./kernel";
-import { canOpenFolders, canReopen, examples, forgetFolder, indexWorkspace, openFolder, partNames, projectFile, projectOf, recentFolders, rememberFolder, reopen,
-  STEP, type Recent, type ScannedFile, type Workspace, type WorkspaceIndex } from "./project";
+import { canOpenFolders, canReopen, examples, forgetFolder, indexWorkspace, openFolder, projectFile, projectOf, recentFolders, rememberFolder, reopen,
+  solidParts, STEP, type Recent, type ScannedFile, type Workspace, type WorkspaceIndex } from "./project";
 import { RegionPicker } from "./regions";
 import { renderSelection } from "./selection";
 import { newPartSource, num } from "./sketch-code";
@@ -94,6 +94,8 @@ function statusLine(r: BuildResult | null, ms?: number) {
 // --- Building ---------------------------------------------------------------------------------------------------
 
 let treeParts = ""; // the open design's parts as the Files tree last showed them
+/** The open design's parts as listed (docs/08): those with a feature that makes a solid, from its last build, else its text. */
+const openParts = () => state.result?.timeline ? state.result.timeline.parts.filter((p) => p.name && p.solid).map((p) => p.name!) : solidParts(editor.text);
 
 async function rebuild(): Promise<BuildResult | null> {
   if (!state.path) return null;
@@ -111,7 +113,7 @@ async function rebuild(): Promise<BuildResult | null> {
   restoreSelection(r.gen);
   const wasFailed = state.failed.has(state.path);
   if (r.ok) state.failed.delete(state.path); else if (r.timeline?.part) state.failed.add(state.path);
-  const parts = partNames(editor.text).join(" ");
+  const parts = openParts().join(" ");
   if (wasFailed !== state.failed.has(state.path) || parts !== treeParts) files.render(); // the tree shows the design's parts
   treeParts = parts;
   showTimeline();
@@ -319,7 +321,7 @@ const files = new FilesPanel($("parts"), {
   forget: (name) => forgetFolder(name),
   exportPart: async (path, format, part) => { if (path !== state.path) await openPart(path); runExport(format, part); },
   newDesignSource: newPartSource,
-  parts: (path, scanned) => path === state.path ? partNames(editor.text) : scanned,
+  parts: (path, scanned) => path === state.path ? openParts() : scanned,
   async renamePart(path, part, row) {
     if (path !== state.path) await openPart(path);
     const li = row();
@@ -327,6 +329,7 @@ const files = new FilesPanel($("parts"), {
   },
   insertTarget: (path) => insertTarget(path),
   insert: (path, part) => insertFrom(path, part),
+  importStep: (root) => importStep(root),
   hoverPart: (path, part) => viewer.hoverPart(path === state.path ? part : null),
 });
 
@@ -871,29 +874,48 @@ async function insertStep(file: string, at: { x: number; y: number } | HTMLEleme
   ] }]);
 }
 
-/** A STEP file from your computer, copied into the project's imports/ (it stays self-contained and versioned), then inserted. */
-function pickStep(at: { x: number; y: number } | HTMLElement) {
-  const ws = state.workspace, path = state.path;
-  const project = path ? projectOf(state.index, path) : undefined;
-  if (!ws || !path || !project) return;
-  const input = Object.assign(document.createElement("input"), { type: "file", accept: ".step,.stp" });
-  input.onchange = async () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    const name = file.name.replace(/[^\w.-]+/g, "_");
-    if (!STEP.test(name)) { say(`${file.name} isn't a STEP file (.step or .stp).`, true); return; }
-    const to = `${project.root ? `${project.root}/` : ""}imports/${name}`;
-    if (await ws.exists(to)) {
-      const ok = await ask($("ask-panel"), { title: `Replace imports/${name}?`, icon: "import", ok: "Replace",
-        text: `The project already has imports/${name}. Replacing it updates every design that uses it.` });
-      if (!ok) return;
-    }
-    await ws.writeBytes(to, new Uint8Array(await file.arrayBuffer()));
-    await refreshBrowser();
-    await syncProject(path);
-    insertStep(inProject(to), at);
-  };
-  input.click();
+/** A STEP file from your computer, copied into the imports/ of the project at `root` (it stays self-contained and versioned), asking before replacing one: its workspace path, or null. */
+function importStepFile(root: string): Promise<string | null> {
+  const ws = state.workspace;
+  if (!ws) return Promise.resolve(null);
+  return new Promise((done) => {
+    const input = Object.assign(document.createElement("input"), { type: "file", accept: ".step,.stp" });
+    input.oncancel = () => done(null);
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) { done(null); return; }
+      const name = file.name.replace(/[^\w.-]+/g, "_");
+      if (!STEP.test(name)) { say(`${file.name} isn't a STEP file (.step or .stp).`, true); done(null); return; }
+      const to = `${root ? `${root}/` : ""}imports/${name}`;
+      if (await ws.exists(to)) {
+        const ok = await ask($("ask-panel"), { title: `Replace imports/${name}?`, icon: "import", ok: "Replace",
+          text: `The project already has imports/${name}. Replacing it updates every design that uses it.` });
+        if (!ok) { done(null); return; }
+      }
+      await ws.writeBytes(to, new Uint8Array(await file.arrayBuffer()));
+      await refreshBrowser();
+      if (state.path) await syncProject(state.path);
+      done(to);
+    };
+    input.click();
+  });
+}
+
+/** Insert part's *From your computer…*: copied into imports/, then inserted. */
+async function pickStep(at: { x: number; y: number } | HTMLElement) {
+  const project = state.path ? projectOf(state.index, state.path) : undefined;
+  if (!project) return;
+  const to = await importStepFile(project.root);
+  if (to) insertStep(inProject(to), at);
+}
+
+/** The Files tree's *Import STEP file…*: into the project's imports/ only; the message offers to insert it into the open design. */
+async function importStep(root: string) {
+  const to = await importStepFile(root);
+  if (!to) return;
+  const into = insertTarget(to);
+  message(`Imported ${to.split("/").pop()} into ${root ? `${root}/` : ""}imports/${into ? ": a design can insert it now" : ""}`,
+    into ? { action: `Insert into ${into}`, run: () => insertFrom(to) } : undefined);
 }
 
 /** Add the import at the rollback bar, as new parts (docs/08): the bar moves past them, Undo in the message. */

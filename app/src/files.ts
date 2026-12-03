@@ -40,6 +40,8 @@ export type FilesHost = {
   insertTarget: (path: string) => string | null;
   /** Insert a part of another design, or a STEP file of imports/, into the open design (docs/08, Import). */
   insert: (path: string, part?: string) => void;
+  /** Copy a STEP file from the computer into the project's imports/ (no design changes). */
+  importStep: (root: string) => void;
   /** Mark a part of the open design in the view (null: none). */
   hoverPart: (path: string, part: string | null) => void;
 };
@@ -213,6 +215,9 @@ export class FilesPanel {
       items.push({ label: "Copy path", icon: "copy", run: () => navigator.clipboard?.writeText(path) }, "-",
         { label: "Delete", icon: "trash", key: "delete", danger: true, run: () => this.remove(path) });
       menu(at, [{ header: baseOf(path), items }]);
+    } else if (li.dataset.group === "import") {
+      const root = li.dataset.project!;
+      menu(at, [{ header: "Imports", items: [{ label: "Import STEP file…", icon: "import", meta: "imports/", run: () => this.host.importStep(root) }] }]);
     } else if (li.dataset.project !== undefined) {
       const root = li.dataset.project;
       const p = this.host.index().projects.find((x) => x.root === root);
@@ -220,6 +225,7 @@ export class FilesPanel {
       menu(at, [{ header: p?.name ?? root, items: [
         { label: "New design", icon: "part", meta: "designs/", run: () => this.newFile(root, "design") },
         { label: "New shared code", icon: "fileCode", meta: ".py", run: () => this.newFile(root, "shared") },
+        { label: "Import STEP file…", icon: "import", meta: "imports/", run: () => this.host.importStep(root) },
         "-",
         { label: "Rename", icon: "rename", key: "f2", disabled: root === "", run: () => this.rename(li) },
         { label: "Duplicate", icon: "copy", disabled: root === "", run: () => this.duplicate(root) },
@@ -238,6 +244,7 @@ export class FilesPanel {
     if (project) sections.push({ header: `In ${project.name}`, items: [
       { label: "New design", icon: "part" as IconName, meta: "designs/", run: () => this.newFile(project.root, "design") },
       { label: "New shared code", icon: "fileCode" as IconName, meta: ".py", run: () => this.newFile(project.root, "shared") },
+      { label: "Import STEP file…", icon: "import" as IconName, meta: "imports/", run: () => this.host.importStep(project.root) },
     ] });
     sections.push({ header: "In the workspace", items: [{ label: "New project…", icon: "folder" as IconName, run: () => this.host.newProject(),
       disabled: idx.projects.some((p) => p.root === "") }] });

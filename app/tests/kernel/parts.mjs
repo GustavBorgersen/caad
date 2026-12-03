@@ -310,6 +310,13 @@ with BuildPart() as part2:
     check(run(shared, 0).timeline.parts[0].empty === true && !run(shared, 1).timeline.parts[0].empty, "rolled back to its sketch: no solid yet");
   });
 
+  test("a part is listed once a feature can make a solid: not with only pass, sketches or planes", () => {
+    const solid = (src) => call("run", src, "design.py").timeline.parts.map((p) => `${p.name}:${p.solid}`).join();
+    check(solid("from build123d import *\n\nwith BuildPart() as design1:\n    pass\n") === "design1:false", "a new design");
+    check(solid(shared) === "part1:true,part2:true", "both extrude");
+    check(solid("from build123d import *\n\nwith BuildPart() as a:\n    with BuildSketch() as sk1:\n        Circle(3)\n    pl1 = Plane.XY.offset(5)\n\nwith BuildPart() as b:\n    Box(1, 1, 1)\n") === "a:false,b:true", "sketch and plane only");
+  });
+
   test("deleting the last feature of a part: the part goes; an emptied `with part:` goes; the only part keeps `pass`", () => {
     const two = `from build123d import *\n\nwith BuildPart() as part1:\n    Box(5, 5, 5)\n\nwith BuildPart() as part2:\n    with BuildSketch(mode=Mode.PRIVATE) as sk2:\n        Circle(3)\n\nwith part1:\n    fillet(part1.edges(), 1)\n`;
     check(call("delete_feature", two, 1) === `from build123d import *\n\nwith BuildPart() as part1:\n    Box(5, 5, 5)\n\nwith part1:\n    fillet(part1.edges(), 1)\n`, "part2 had only its sketch: gone");
@@ -381,6 +388,18 @@ export_step(Compound(children=[_x, _y]), "/tmp/asm.step")
       check(b.ok && b.timeline.parts.map((p) => p.name).join() === "bracket,housing1,shaft1" && /with bracket:/.test(r.src), "split around them", b.error ?? r.src);
       check(imports(b).join() === "Import · Housing from asm.step,Import · shaft from asm.step", "labels", imports(b));
       check(/step_body\("imports\/asm.step", "Housing"\)/.test(r.src), "step_body", r.src);
+    } finally { call("set_project", {}); }
+  });
+
+  test("into an empty design: the import replaces its empty part; parts with only sketches aren't offered", () => {
+    project();
+    try {
+      const empty = "from build123d import *\n\nwith BuildPart() as design1:\n    pass\n";
+      const r = call("insert_import", empty, undefined, { step: "imports/one.step" });
+      check(r.names.join() === "one1" && r.src === "from build123d import *\n\nwith BuildPart() as one1:\n    insert(import_step(\"imports/one.step\"))\n", "one1, no design1", r.src);
+      call("set_project", { ...project(), "designs/sketchy.py": "from build123d import *\n\nwith BuildPart() as base:\n    with BuildSketch() as sk1:\n        Circle(5)\n" });
+      const c = call("import_choices", empty, "designs/design1.py");
+      check(!c.designs.some((d) => d.name === "sketchy"), "a design with only a sketch has no parts to insert", c.designs.map((d) => d.name));
     } finally { call("set_project", {}); }
   });
 
