@@ -120,7 +120,7 @@ def analyze(src, filename="part.py"):
                 "features": [{"index": 0, "line": 1, "end": last, "label": "Custom code", "kind": "code",
                               "tier": "code", "name": None, "refs": [], "part": None}]}
     parts = [{"name": name, "line": block.lineno} for block, name, new in blocks if new]
-    feats, names, pendings, planes = [], set(), {}, set()
+    feats, names, pendings, planes, solid = [], set(), {}, set(), set()
     for i, (s, _, part) in enumerate(_feature_nodes(tree)):
         pending = pendings.setdefault(part, [])  # pending sketches belong to their part's builder
         f = {"index": i, "line": s.lineno, "end": s.end_lineno, "label": _label(s, src), "kind": _kind(s),
@@ -145,7 +145,11 @@ def analyze(src, filename="part.py"):
             names.add(f["name"])
             if f["kind"] == "plane":
                 planes.add(f["name"])
+        if not isinstance(s, ast.Pass) and f["kind"] not in ("sketch", "plane"):
+            solid.add(part)
         feats.append(f)
+    for p in parts:  # a part is listed once a feature can make a solid: not while it has only `pass`, sketches or planes
+        p["solid"] = p["name"] in solid
     return {"part": parts[0]["name"], "parts": parts, "block_line": blocks[0][0].lineno, "features": feats}
 
 
@@ -1479,11 +1483,12 @@ def import_choices(src, path):
     imports this design, directly or through others, so inserting it would import this design into itself.
     `steps` are the STEP files in the project's imports/ folder."""
     files = _project_files()
-    trees = {}
+    trees, texts = {}, {}
     for rel, text in files.items():
         if rel.endswith(".py"):
+            texts[_module_of(rel)] = src if rel == path else text
             try:
-                trees[_module_of(rel)] = (rel, ast.parse(src if rel == path else text))
+                trees[_module_of(rel)] = (rel, ast.parse(texts[_module_of(rel)]))
             except SyntaxError:
                 trees[_module_of(rel)] = (rel, None)
     me = _module_of(path)
@@ -1506,7 +1511,7 @@ def import_choices(src, path):
     for m, (rel, tree) in sorted(trees.items(), key=lambda kv: kv[1][0]):
         if m == me or tree is None:
             continue
-        parts = [n for _, n, new in _part_blocks(tree) if new and n]
+        parts = [p["name"] for p in analyze(texts[m])["parts"] if p["solid"]]  # parts with only sketches can't be inserted
         if not parts:
             continue
         way = route(m)
@@ -1583,9 +1588,15 @@ def insert_import(src, after, source):
         try:
             src = _move_to_part(placed["src"], placed["index"], placed["index"], name, True)
             names.append(name)
-        except _WouldEmpty:  # the design's only part was empty: the import is its first feature
+        except _WouldEmpty:  # the import went into an empty part (only `pass`): it takes the import's name
             src = placed["src"]
-            names.append(analyze(src)["features"][placed["index"]]["part"])
+            feats = analyze(src)["features"]
+            own = feats[placed["index"]]["part"]
+            if sum(f["part"] == own for f in feats) == 1 and own != name:
+                src = rename_part(src, own, name)
+            else:
+                name = own
+            names.append(name)
         first = placed["index"] if first is None else first
         after = placed["index"]
     return {"src": src, "index": first, "names": names}

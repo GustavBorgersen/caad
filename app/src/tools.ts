@@ -1,7 +1,7 @@
 // The agent's tools, answered by the page. Definitions (names, schemas) are in ../../bridge/tools.json.
 import { text, type ToolHandler, type ToolResult } from "./agent";
 import type { BuildResult, Feature, Kernel, Region, RenderSection, SelectInfo, SnippetParts } from "./kernel";
-import { partNames, projectOf, type ProjectFile, type Workspace, type WorkspaceIndex } from "./project";
+import { projectOf, solidParts, type ProjectFile, type Workspace, type WorkspaceIndex } from "./project";
 import type { Pick, RenderView, Viewer } from "./viewer";
 import { VERSION, versionedUrl } from "./version";
 
@@ -148,7 +148,7 @@ export function makeTools(app: App): Record<string, ToolHandler> {
       const { projects, loose } = app.index();
       const kinds = { design: "Designs (files with one or more parts)", shared: "Shared code (importable by the project's designs)", import: "Imports (STEP files a design can insert)", export: "Exports", print: "Print" } as const;
       const line = (f: ProjectFile) => {
-        const parts = f.kind !== "design" ? [] : f.path === app.path() ? partNames(app.source()) : f.parts ?? [];
+        const parts = f.kind !== "design" ? [] : f.path === app.path() ? solidParts(app.source()) : f.parts ?? [];
         return `${f.path}${parts.length ? `  (${parts.length === 1 ? "part" : "parts"}: ${parts.join(", ")})` : ""}`;
       };
       const lines: string[] = [];

@@ -4,6 +4,9 @@
 
 import { SITE_ROOT } from "./site";
 
+/** A part of the design (docs/08): `solid` once a feature can make a solid (it is listed), `empty` when it has none at the bar yet. */
+export type TimelinePart = { name: string | null; line: number; solid?: boolean; empty?: boolean };
+
 export type Mesh = {
   positions: Float32Array;
   indices: Uint32Array;
@@ -120,7 +123,7 @@ export type PlaneOutline = { name: string; index: number; corners: number[] };
 
 export type BuildResult = {
   ok: boolean;
-  timeline: { part: string | null; parts: { name: string | null; line: number; empty?: boolean }[]; block_line: number | null; features: Feature[] } | null;
+  timeline: { part: string | null; parts: TimelinePart[]; block_line: number | null; features: Feature[] } | null;
   upto: number | null;
   error: { feature: number | null; line: number | null; message: string } | null;
   mesh: Mesh | null;
@@ -149,7 +152,7 @@ export type Region = [number, number, number, number, number, number];
 export type SnippetParts = Record<string, { src: string; files: Record<string, string> }>;
 export type RenderPartResult = {
   ok: boolean;
-  timeline: { part: string | null; parts: { name: string | null; line: number; empty?: boolean }[]; block_line: number | null; features: Feature[] } | null;
+  timeline: { part: string | null; parts: TimelinePart[]; block_line: number | null; features: Feature[] } | null;
   upto: number | null;
   error: { feature: number | null; line: number | null; message: string } | null;
   meshes: Mesh[];

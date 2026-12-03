@@ -206,7 +206,7 @@ with BuildPart() as tray:
   await app.shot("parts-new-part.png");
 });
 
-step("a part without a solid: greyed in the list; deleting the last solid of a part whose sketch another part uses removes it", async () => {
+step("a part without a solid: not listed; deleting the last solid of a part whose sketch another part uses removes it", async () => {
   const path = "caad-examples/designs/shared.py";
   const shared = `from build123d import *
 
@@ -229,8 +229,9 @@ with BuildPart() as part2:
 
   await page.evaluate(async (p) => { await window.caad.state.workspace.write(p, "from build123d import *\n\nwith BuildPart() as part1:\n    with BuildSketch(mode=Mode.PRIVATE) as sk1:\n        Rectangle(20, 10)\n\nwith BuildPart() as part2:\n    Box(5, 5, 5)\n"); await window.caad.openPart(p); }, path);
   await page.waitForFunction(() => window.caad.state.result?.timeline?.parts?.[0]?.empty && !window.caad.kernel.buildInflight, { timeout: 60_000 });
-  const row = await page.$eval('#part-list li.part[data-part="part1"]', (li) => ({ empty: li.classList.contains("empty-part"), note: li.querySelector(".empty-note")?.textContent }));
-  check(row.empty && row.note === "no solid", "part1 greyed, 'no solid'", row);
+  const listed = await page.$$eval("#part-list li.part", (li) => li.map((x) => x.dataset.part));
+  const tree = await page.$$eval(`#parts li.part-row[data-path="${path}"]`, (li) => li.map((x) => x.dataset.part));
+  check(listed.join() === "part2" && tree.join() === "part2", "part1 has only a sketch: not a part in the list or the tree", { listed, tree });
   await page.focus('#timeline li.feature[data-index="0"]');
   await page.keyboard.press("Delete");
   await page.waitForFunction(() => window.caad.state.result?.timeline?.parts?.map((p) => p.name).join() === "part2" && !window.caad.kernel.buildInflight, { timeout: 60_000 });
@@ -286,4 +287,40 @@ step("Insert part (step 6): the box's lid, linked, as lid1; a STEP file from the
   const tray = await page.evaluate((p) => window.caad.state.workspace.read(p), path);
   check(tray.includes("from designs.box import cap\n") && tray.includes("insert(cap.part)"), "tray imports cap now", tray);
   await app.shot("parts-insert.png");
+});
+
+step("an empty design: no part until one is made; an inserted STEP file is its part; Import STEP file… only copies into imports/", async () => {
+  const path = "caad-examples/designs/empty.py";
+  await page.evaluate(async (p) => { await window.caad.state.workspace.write(p, "from build123d import *\n\nwith BuildPart() as empty:\n    pass\n"); await window.caad.refresh(); await window.caad.openPart(p); }, path);
+  await page.waitForFunction((p) => window.caad.state.path === p && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, path);
+  const shown = () => page.evaluate((p) => ({ list: [...document.querySelectorAll("#part-list li.part")].map((x) => x.dataset.part),
+    hidden: document.getElementById("part-list").hidden, tree: [...document.querySelectorAll(`#parts li.part-row[data-path="${p}"]`)].map((x) => x.dataset.part) }), path);
+  let s = await shown();
+  check(s.hidden && !s.list.length && !s.tree.length, "a new design: no part in the list or the tree", s);
+
+  await page.click('#commands [data-command="insert"]');
+  await page.waitForSelector(".menu button.it", { timeout: 30_000 });
+  await page.evaluate(() => [...document.querySelectorAll(".menu button.it")].find((x) => x.querySelector(".l").textContent === "caad-box.step").click());
+  await page.waitForSelector(".menu button.it", { timeout: 30_000 });
+  await page.evaluate(() => [...document.querySelectorAll(".menu button.it")].find((x) => x.querySelector(".l").textContent === "One part").click());
+  await page.waitForFunction(() => window.caad.state.result?.timeline?.parts?.[0]?.name === "caad_box1" && !window.caad.kernel.buildInflight, { timeout: 60_000 });
+  check(await page.evaluate(() => window.caad.editor.text) === 'from build123d import *\n\nwith BuildPart() as caad_box1:\n    insert(import_step("imports/caad-box.step"))\n', "the empty block became caad_box1");
+  await page.waitForFunction((p) => document.querySelectorAll(`#parts li.part-row[data-path="${p}"]`).length === 1, { timeout: 10_000 }, path);
+  s = await shown();
+  check(!s.hidden && s.list.join() === "caad_box1" && s.tree.join() === "caad_box1", "one part: in the list and the tree", s);
+
+  const file = join(tmpdir(), "caad-plain.step");
+  writeFileSync(file, await page.evaluate(async () => (await window.caad.state.workspace.blob("caad-examples/exports/box.step")).text()));
+  await page.click("#tab-files");
+  await page.click('#parts li.project[data-project="caad-examples"]', { button: "right" });
+  await page.waitForSelector(".menu button.it", { timeout: 10_000 });
+  const items = await page.$$(".menu button.it");
+  const labels = await Promise.all(items.map((b) => b.evaluate((x) => x.querySelector(".l").textContent)));
+  const before = await page.evaluate(() => window.caad.editor.text);
+  const [chooser] = await Promise.all([page.waitForFileChooser({ timeout: 10_000 }), items[labels.indexOf("Import STEP file…")].click()]);
+  await chooser.accept([file]);
+  await page.waitForFunction(() => window.caad.state.files.some((f) => f.path === "caad-examples/imports/caad-plain.step") && /^Imported caad-plain\.step into caad-examples\/imports\//.test(window.caad.lastMessage()), { timeout: 30_000 });
+  check(await page.evaluate(() => window.caad.editor.text) === before, "the design is unchanged");
+  check(/Insert into empty/.test(await app.message()), "the message offers to insert it", await app.message());
+  await page.click("#tab-timeline");
 });

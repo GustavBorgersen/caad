@@ -70,8 +70,8 @@ export function focusedPart(el: HTMLElement): string | null {
 }
 
 /**
- * The design's parts above its features (docs/08), when it has more than one: each part's colour, name and eye.
- * One part needs no list (goal 4: no clutter).
+ * The design's parts above its features (docs/08): each part's colour, name and eye, as the Files tree lists them.
+ * Parts are listed once they have a feature that makes a solid (not only `pass`, sketches or planes); none, no list.
  */
 export function renderParts(el: HTMLElement, result: BuildResult | null, hidden: Set<string>, h: PartHandlers) {
   const focused = focusedPart(el);
@@ -79,8 +79,8 @@ export function renderParts(el: HTMLElement, result: BuildResult | null, hidden:
   // move over a row marks it again).
   if (el.querySelector("li.part:hover")) h.hover(null);
   el.replaceChildren();
-  const parts = (result?.timeline?.parts ?? []).filter((p) => p.name);
-  el.hidden = parts.length < 2;
+  const parts = (result?.timeline?.parts ?? []).filter((p) => p.name && p.solid);
+  el.hidden = !parts.length;
   if (el.hidden) return;
   const failing = result?.error?.feature != null ? result.timeline?.features[result.error.feature]?.part : null;
   const head = Object.assign(document.createElement("li"), { className: "section-label", textContent: "Parts" });
@@ -113,7 +113,7 @@ export function renderTimeline(el: HTMLElement, result: BuildResult | null, h: T
   el.replaceChildren();
   const feats = result?.timeline?.features ?? [];
   // Several parts: each row has a stripe in its part's colour (docs/08).
-  const partIndex = new Map((result?.timeline?.parts ?? []).map((p, i) => [p.name, i]));
+  const partIndex = new Map((result?.timeline?.parts ?? []).filter((p) => p.solid).map((p, i) => [p.name, i]));
   el.classList.toggle("several-parts", partIndex.size > 1);
   const last = feats.length - 1;
   const rolledBack = result?.upto != null && result.upto < last;

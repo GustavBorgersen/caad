@@ -48,6 +48,34 @@ const usesBuild123d = (text: string) => /^\s*(from build123d import|import build
 const hasPart = (text: string) => /^\s*with\s+BuildPart\s*\(/m.test(text);
 /** The parts of a design: its top-level `with BuildPart(...) as <name>:` blocks. */
 export const partNames = (text: string) => [...new Set([...text.matchAll(/^with\s+BuildPart\s*\(.*\)\s+as\s+([A-Za-z_]\w*)\s*:/gm)].map((m) => m[1]))];
+
+/**
+ * The parts a design shows (docs/08): those with a feature that can make a solid, not while a part has only `pass`,
+ * sketches or planes. From the text, for designs that aren't open (the kernel's timeline says it for the open one):
+ * a statement directly in a part's block (`with BuildPart() as x:` or `with x:`) that isn't `pass`, a sketch, a line
+ * or an assignment (planes) counts.
+ */
+export function solidParts(text: string): string[] {
+  const names = partNames(text), solid = new Set<string>();
+  let part: string | null = null, indent: string | null = null;
+  for (const line of text.split("\n")) {
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    const top = /^\S/.test(line);
+    if (top) {
+      const m = /^with\s+(?:BuildPart\s*\(.*\)\s+as\s+([A-Za-z_]\w*)|([A-Za-z_]\w*))\s*:/.exec(line);
+      part = m ? (m[1] ?? (names.includes(m[2]) ? m[2] : null)) : null;
+      indent = null;
+      continue;
+    }
+    if (!part) continue;
+    const ind = /^\s*/.exec(line)![0];
+    indent ??= ind;
+    if (ind !== indent) continue; // inside a statement
+    const s = line.trim();
+    if (!/^(pass\b|with\s+Build(Sketch|Line)\b|[A-Za-z_]\w*\s*=[^=]|[)\]}])/.test(s)) solid.add(part);
+  }
+  return names.filter((n) => solid.has(n));
+}
 const dirOf = (path: string) => path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
 
 /** Projects and their files by kind: a design has a `BuildPart` block, other .py files in a project are shared code. */
@@ -68,7 +96,7 @@ export function indexWorkspace(files: ScannedFile[], workspaceName: string): Wor
     else if (EXPORTS.test(f.path)) kind = "export";
     else if (PRINT.test(f.path) || rel.startsWith("print/")) kind = root === undefined ? null : "print";
     if (!kind) continue;
-    const pf: ProjectFile = kind === "design" ? { path: f.path, kind, parts: partNames(f.text ?? "") } : { path: f.path, kind };
+    const pf: ProjectFile = kind === "design" ? { path: f.path, kind, parts: solidParts(f.text ?? "") } : { path: f.path, kind };
     if (root === undefined) loose.push(pf);
     else projects.get(root)!.files.push(pf);
   }

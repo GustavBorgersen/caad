@@ -130,7 +130,7 @@ step("New project: a docked dialog; a folder with a pyproject.toml, params.py an
   await page.keyboard.type("2lid");
   check(/Python names/.test(await page.$eval("#parts .hint", (h) => h.textContent)), "a name starting with a digit is refused, saying why");
   await builds("fermenter/designs/lid.py", () => typeName("lid"));
-  check((await tree()).join().includes("project:fermenter,group:Designs,design:design.py,part-row:design,design active:lid.py,part-row:lid"), "the new design goes into the open project's designs/", await tree());
+  check((await tree()).join().includes("project:fermenter,group:Designs,design:design.py,design active:lid.py,group:Shared code"), "the new design goes into the open project's designs/; no part until a feature makes a solid", await tree());
 });
 
 step("the top bar's project and design: a menu of the designs, the open project's first; a click switches", async () => {
