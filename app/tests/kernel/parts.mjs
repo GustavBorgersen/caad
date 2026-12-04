@@ -269,6 +269,55 @@ with box:
   });
 });
 
+describe("fillet, chamfer, hole and mirror work on their own part, not the last one (docs/08)", () => {
+  const two = `from build123d import *
+
+with BuildPart() as base:
+    Box(20, 20, 5)
+
+with BuildPart() as lid:
+    with Locations((40, 0, 0)):
+        Box(20, 20, 5)
+`;
+  const vols = (src) => { check(run(src).ok, "builds", src); return pyval("' '.join(f'{v.part.volume:.0f}' for k, v in _current['ns'].items() if type(v).__name__ == 'BuildPart')"); };
+  const tail = (src) => src.slice(two.length);
+
+  test("a fillet or chamfer goes into its edges' part, also when its edges change; edges of two parts are refused", () => {
+    const f = call("insert_feature", two, null, "fillet", { objects: "base.edges().filter_by(Axis.Z)", radius: "1" });
+    check(tail(f.src) === "\nwith base:\n    fillet(base.edges().filter_by(Axis.Z), radius=1)\n" && vols(f.src) === "1996 2000", "base rounded, lid as it was", f.src);
+    const moved = call("patch_feature", f.src, f.index, "fillet", { objects: "lid.edges().filter_by(Axis.Z)" });
+    check(tail(moved) === "\n    fillet(lid.edges().filter_by(Axis.Z), radius=1)\n" && vols(moved) === "2000 1996", "lid's edges: back into the lid's block", moved);
+    check(/select edges of one part/.test(tryCall("insert_feature", two, null, "chamfer", { objects: "[base.edges()[0], lid.edges()[0]]", length: "1" }).error), "edges of two parts");
+  });
+
+  test("a hole: a Part field of the parts made before it (no new part); by default the part its sketch is on", () => {
+    const h = call("insert_feature", two, null, "hole", { locations: "(0, 0)", radius: "2", part: "base" });
+    check(tail(h.src).startsWith("\nwith base:\n    with Locations((0, 0)):") && vols(h.src) === "1937 2000", "drills base", h.src);
+    const field = call("read_feature", h.src, h.index).fields[0];
+    check(field.name === "part" && field.expr === "base" && field.options.map((o) => o.expr).join() === "base,lid", "base or lid", field);
+    check(/can't make a new part/.test(tryCall("patch_feature", h.src, h.index, "hole", { new_part: "x" }).error), "no new part");
+    const sk = `from caad import Constrained\n${two}\n    with BuildSketch(base.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n            c.point(0, 0)\n`;
+    const d = call("insert_feature", sk, null, "hole", { locations: "*points(sk1)", radius: "2" });
+    check(/\nwith base:\n    with BuildSketch[^]*\n    with Locations\(\*points\(sk1\)\):\n        Hole\(radius=2\)\n$/.test(d.src) && vols(d.src) === "1937 2000",
+      "a sketch on base's top in the lid's block: the hole drills base, its sketch goes along", d.src);
+  });
+
+  test("a mirror: about a face, in that face's part; Mirror another part; Into itself or a new part", () => {
+    const m = call("insert_feature", two, null, "mirror", { about: "Plane(base.faces().sort_by(Axis.X)[-1])" });
+    check(tail(m.src) === "\nwith base:\n    mirror(about=Plane(base.faces().sort_by(Axis.X)[-1]))\n" && vols(m.src) === "4000 2000", "base mirrored about its own face", m.src);
+    const rf = call("read_feature", m.src, m.index);
+    check(rf.label === "Mirror about a face of base" && rf.fields.map((f) => `${f.name}=${f.expr ?? ""}`).join() === "of=base,into=,new_part=,about=Plane(base.faces().sort_by(Axis.X)[-1]),mode=",
+      "Mirror base, into itself; no objects field", rf.fields);
+    check(rf.fields[2].prefill === "base_mirrored" && rf.fields[1].options.map((o) => o.label).join() === "Itself,New part", "a new part's name");
+    const lid = call("patch_feature", m.src, m.index, "mirror", { of: "lid" });
+    check(tail(lid) === "\n    mirror(about=Plane(base.faces().sort_by(Axis.X)[-1]))\n" && vols(lid) === "2000 4000", "lid about base's face: into the lid's block", lid);
+    const copy = call("patch_feature", m.src, m.index, "mirror", { into: "<new>", new_part: "left" });
+    check(tail(copy) === "\nwith BuildPart() as left:\n    mirror(base.part, about=Plane(base.faces().sort_by(Axis.X)[-1]))\n" && vols(copy) === "2000 2000 2000", "a mirrored copy as its own part", copy);
+    check(call("read_feature", copy, m.index).label === "Mirror base about a face of base", "its label");
+    check(/Name the new part/.test(tryCall("patch_feature", m.src, m.index, "mirror", { into: "<new>" }).error), "New part without a name");
+  });
+});
+
 describe("a part without a solid: greyed in the list, removed on delete when other parts use what's left (docs/08)", () => {
   const shared = `from build123d import *
 

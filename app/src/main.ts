@@ -736,7 +736,8 @@ async function openDialog(src: string, index: number) {
 
 /**
  * A new feature at the rollback bar, in its dialog. An extrude uses the faces selected in the view, else the latest
- * sketch before the bar (preferring one nothing uses yet); fillets and chamfers the selected edges.
+ * sketch before the bar (preferring one nothing uses yet); fillets and chamfers the selected edges, in their part;
+ * a mirror is about the selected flat face, in its part (docs/08).
  */
 async function addFeature(kind: AddKind) {
   if (featureDialog.open || sketcher.active || !state.path) return;
@@ -765,8 +766,11 @@ async function addFeature(kind: AddKind) {
     const sketch = (unused.length ? unused : withPoints).at(-1);
     if (!sketch) { say("Draw the hole positions as points in a sketch first (S, then P), then Hole."); return; }
     params = { kind: "Hole", locations: `*points(${sketch.name})`, radius: "2.5" };
-  } else if (kind === "mirror") {
-    params = { about: "Plane.YZ" };
+    const face = state.selection.flatMap((i) => i.items).find((i) => i.kind === "face"); // drills the selected face's part
+    if (typeof face?.part === "string") params.part = face.part;
+  } else if (kind === "mirror") { // about the selected flat face (its part by default), else YZ
+    const face = selectedFlatFace();
+    params = { about: face ? `Plane(${face})` : "Plane.YZ" };
   } else if (kind === "plane") { // offset from the selected flat face, else from XY
     const face = selectedFlatFace();
     params = { base: face ? `Plane(${face})` : "Plane.XY", offset: "10" };
@@ -1258,11 +1262,11 @@ const PART: [AddKind | "sketch", string, string | undefined, string][] = [
   ["sketch", "Sketch", "s", "Sketch on the selected flat face, or on a plane"],
   ["extrude", "Extrude", "e", "Extrude or cut the selected regions of a sketch or faces of the part, else the latest sketch"],
   ["revolve", "Revolve", "r", "Revolve the selected regions of a sketch, else the latest sketch"],
-  ["hole", "Hole", "h", "Holes at the points of the latest sketch with points"],
+  ["hole", "Hole", "h", "Holes at the points of the latest sketch with points, in the selected face's part"],
   ["fillet", "Fillet", undefined, "Round the selected edges"],
   ["chamfer", "Chamfer", undefined, "Bevel the selected edges"],
   ["plane", "Plane", "p", "A plane to sketch or mirror on: from the selected flat face, else from XY"],
-  ["mirror", "Mirror", undefined, "Mirror the part so far"],
+  ["mirror", "Mirror", undefined, "Mirror a part so far, about the selected flat face or a plane"],
 ];
 register(...PART.map(([kind, label, key, title]): Command => ({
   id: kind, label, key, title, mode: "part", toolbar: "main", icon: kind, enabled: hasPart,

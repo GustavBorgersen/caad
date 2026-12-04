@@ -170,6 +170,14 @@ _PART_FIELDS = [
     {"name": "new_part", "label": "Name", "type": "name", "pseudo": True, "show_if": {"part": NEW_PART}},
 ]
 _RESULT = {"name": "mode", "label": "Result", "type": "choice", "options": _MODES, "hide_if": {"part": NEW_PART}}  # a new part starts empty
+# A hole drills one of the parts made before it; no new part (it would have nothing to drill).
+_HOLE_PART = {"name": "part", "label": "Part", "type": "choice", "pseudo": True, "existing": True}
+# A mirror: of which part ("of": `mirror(<of>.part, …)`, or the part it's in), into itself or a new part (docs/08).
+_MIRROR_FIELDS = [
+    {"name": "of", "label": "Mirror", "type": "choice", "pseudo": True},  # options: the parts made before it
+    {"name": "into", "label": "Into", "type": "choice", "pseudo": True},   # Itself (None), New part, or another part in the code
+    {"name": "new_part", "label": "Name", "type": "name", "pseudo": True, "show_if": {"into": NEW_PART}},
+]
 
 
 def _num(expr):
@@ -260,15 +268,17 @@ FEATURE_TYPES = {
     },
     "mirror": {
         "fields": [
-            {"name": "about", "label": "About", "type": "choice",
+            *_MIRROR_FIELDS,
+            {"name": "about", "label": "About", "type": "choice", "pick": "face", "template": "Plane({})",
              "options": _choices(("Plane.XZ", "XZ (front)"), ("Plane.YZ", "YZ (right)"), ("Plane.XY", "XY (top)"))},
-            {"name": "mode", "label": "Result", "type": "choice", "options": _MODES},
+            {"name": "mode", "label": "Result", "type": "choice", "options": _MODES, "hide_if": {"into": NEW_PART}},
         ],
-        "label": lambda a, p: f"Mirror about {(a.get('about') or 'Plane.XZ').removeprefix('Plane.')}",
+        "label": lambda a, p: _mirror_label(a),
     },
     # `with Locations(...): Hole(...)`: "kind" (the class) and "locations" aren't call arguments (see _patch_hole)
     "hole": {
         "fields": [
+            _HOLE_PART,
             {"name": "kind", "label": "Type", "type": "choice", "pseudo": True,
              "options": _choices(("Hole", "Simple"), ("CounterBoreHole", "Counterbore"), ("CounterSinkHole", "Countersink"))},
             {"name": "locations", "label": "At", "type": "choice", "pseudo": True},  # options: the sketches with points
@@ -302,6 +312,14 @@ FEATURE_TYPES = {
         "label": lambda a, p: f"Chamfer {_num(a.get('length'))}",
     },
 }
+
+
+def _mirror_label(a):
+    about = a.get("about") or "Plane.XZ"
+    face = re.match(r"Plane\((\w+)\.", about)
+    about = f"a face of {face.group(1)}" if face else "a face" if about.startswith("Plane(") else about.removeprefix("Plane.")
+    of = a.get("objects") or ""
+    return f"Mirror {of[:-len('.part')] + ' ' if of.endswith('.part') else ''}about {about}"
 
 
 def _signature(name):
@@ -733,6 +751,8 @@ def read_feature(src, index):
     env = globals()["_edit_env"] = _env()
     out["call"] = call.func.id
     out["fields"] = _fields(call.func.id, sig, "hole" if hole else None)
+    if call.func.id == "mirror":  # its objects are the Mirror and Into fields
+        out["fields"] = [f for f in out["fields"] if f["name"] != "objects"]
     if located and not hole:  # where it goes first, as for holes (#35)
         out["fields"] = [{"name": "locations", "label": "At", "type": "choice", "pseudo": True, "required": True, "default": None}] + out["fields"]
     for f in out["fields"]:
@@ -751,12 +771,22 @@ def read_feature(src, index):
                               for g in feats[:index] if g["kind"] == "sketch" and g["name"] and g.get("points")])
             continue
         if f["name"] == "part":  # the parts this one can be in: those made before it in the file
-            made = [n for b, n, new in _part_blocks(ast.parse(src)) if new and (b.lineno < stmt.lineno or n == feat["part"])]
+            made = _made_before(src, stmt, feat["part"])
             f.update(expr=feat["part"], value=None, error=None,
-                     options=[{"expr": n, "label": n} for n in made] + [{"expr": NEW_PART, "label": "New part"}])
+                     options=[{"expr": n, "label": n} for n in made] + ([] if f.get("existing") else [{"expr": NEW_PART, "label": "New part"}]))
+            continue
+        if f["name"] in ("of", "into"):  # a mirror's part, and where its mirror image goes
+            of, into, _ = _mirror_state(src, index)
+            if f["name"] == "of":
+                f.update(expr=of, value=None, error=None, options=[{"expr": n, "label": n} for n in _made_before(src, stmt, feat["part"])])
+            else:
+                f.update(expr=into, value=None, error=None, required=False,
+                         options=[{"expr": None, "label": "Itself"}, {"expr": NEW_PART, "label": "New part"}])
             continue
         if f["name"] == "new_part":  # a new part's name, prefilled when New part is chosen
-            f.update(expr=None, prefill=_free_name(src, "part"), required=False)
+            base = f"{_mirror_state(src, index)[0]}_mirrored" if call.func.id == "mirror" else None
+            f.update(expr=None, prefill=base if base and base.isidentifier() and _is_free(ast.parse(src), base) else _free_name(src, "part"),
+                     required=False)
             continue
         arg = args.get(f["name"])
         f["expr"] = ast.get_source_segment(src, arg[0]) if arg else None
@@ -977,9 +1007,18 @@ def patch_feature(src, index, kind, changes):
         raise ValueError("The file changed: this feature isn't there any more. Close the dialog and try again.")
     out = src
     changes = {k: v if isinstance(v, str) else None for k, v in dict(changes).items()}  # JS null arrives as JsNull
+    mirror = {k: changes.pop(k) for k in ("of", "into") if k in changes} if kind == "mirror" else None
+    if mirror is not None and (mirror or changes.get("new_part") is not None):
+        mirror["new_part"] = changes.pop("new_part", None)
     part, new_part = changes.pop("part", None), changes.pop("new_part", None)
     for name in sorted(changes, key=lambda n: n != "kind"):  # a hole's type first: the other fields follow it
         out = _patch_one(out, index, name, changes[name])
+    if mirror:
+        out = _patch_mirror(out, index, mirror)
+    elif kind in ("fillet", "chamfer") and changes.get("objects"):  # the part follows its edges
+        target = _part_of_expr(out, changes["objects"], before[index]["part"])
+        if target:
+            out = _change_part(out, index, target, False)
     if new_part is not None and part in (None, NEW_PART):
         out = _change_part(out, index, new_part.strip(), True)
     elif part is not None and part != NEW_PART:
@@ -996,14 +1035,78 @@ def patch_feature(src, index, kind, changes):
     return out
 
 
+_PART_KINDS = ("extrude", "revolve", "mirror", "hole", "fillet", "chamfer")  # features that can change part
+
+
+def _made_before(src, stmt, own):
+    """The parts a feature can be in: those made before it in the file, and its own."""
+    return [n for b, n, new in _part_blocks(ast.parse(src)) if new and (b.lineno < stmt.lineno or n == own)]
+
+
+def _part_of_expr(src, expr, own):
+    """The part an expression is about (`base.edges()…`, `Plane(base.faces()…)`): the one part it names, or None
+    when it names none. Several parts: a ValueError (a fillet or chamfer works on one part)."""
+    parts = {p["name"] for p in analyze(src)["parts"]}
+    try:
+        named = {n.id for n in ast.walk(ast.parse(expr, mode="eval")) if isinstance(n, ast.Name)} & parts
+    except SyntaxError:
+        return None
+    if len(named) > 1:
+        raise ValueError(f"Those are edges of {', '.join(sorted(named))}: select edges of one part (a fillet or chamfer works on one part).")
+    return next(iter(named), None)
+
+
+def _mirror_state(src, index):
+    """A mirror's (of, into, its part): `of` the part it mirrors (`mirror(<of>.part)`, or the part it's in), else
+    its objects as code; `into` None when it adds to the part it mirrors (no objects), else the part it's in."""
+    stmt = _feature_stmt(src, index)
+    own = analyze(src)["features"][index]["part"]
+    found = _call_of(stmt)
+    arg = found[2].get("objects") if found else None
+    obj = ast.get_source_segment(src, arg[0]) if arg and not _is_none(arg[0]) else None
+    m = re.fullmatch(r"(\w+)\.part", obj or "")
+    return (m.group(1) if m else obj or own), (own if obj else None), own
+
+
+def _patch_mirror(src, index, change):
+    """Source with a mirror's "of" (a part), "into" (None: itself, NEW_PART with "new_part" its name, or a part) changed:
+    itself is `mirror(about=…)` in that part's block; elsewhere `mirror(<of>.part, about=…)` in the other part's block."""
+    of, into, own = _mirror_state(src, index)
+    of = change.get("of", of) or own
+    into = change.get("into", into)
+    new_part = (change.get("new_part") or "").strip()
+    if new_part:
+        into = NEW_PART
+    elif into == NEW_PART:
+        raise ValueError("Name the new part.")
+    parts = [p["name"] for p in analyze(src)["parts"]]
+    is_part = of in parts
+    target = (of if is_part else own) if into is None else new_part if into == NEW_PART else into
+    objects = None if target == of else f"{of}.part" if is_part else of
+    stmt = _feature_stmt(src, index)
+    call, _, args = _call_of(stmt)
+    if objects and "objects" not in args:  # first, as mirror's own first argument: mirror(base.part, about=…)
+        t = _Text(src)
+        at = src.index("(", t.end(call.func)) + 1
+        src = src[:at] + objects + (", " if call.args or call.keywords else "") + src[at:]
+    else:
+        src = _patch_one(src, index, "objects", objects)
+    if into == NEW_PART:
+        return _change_part(src, index, new_part, True)
+    return _change_part(src, index, target, False) if target != own else src
+
+
 def _change_part(src, index, part, new):
-    """Source with feature `index` (an extrude or revolve) in part `part` instead, at the same place in the timeline
-    (docs/08): a new part's block (`new`), else `with <part>:`. Its sketch goes along when it is the feature just
-    before it, in the same block, and nothing else uses it: a part's sketches are in its block."""
+    """Source with feature `index` (an extrude, revolve, mirror, hole, fillet or chamfer) in part `part` instead, at
+    the same place in the timeline (docs/08): a new part's block (`new`; extrude, revolve and mirror), else
+    `with <part>:`. Its sketch goes along when it is the feature just before it, in the same block, and nothing else
+    uses it: a part's sketches are in its block."""
     feats = analyze(src)["features"]
     f = feats[index]
-    if f["kind"] not in ("extrude", "revolve"):
-        raise ValueError("Only an extrude or a revolve can change part.")
+    if f["kind"] not in _PART_KINDS:
+        raise ValueError("Only an extrude, revolve, mirror, hole, fillet or chamfer can change part.")
+    if new and f["kind"] not in ("extrude", "revolve", "mirror"):
+        raise ValueError(f"A {f['kind']} works on a part made before it: it can't make a new part.")
     if not new and part == f["part"]:
         return src
     if "pending" in f:
@@ -1011,8 +1114,11 @@ def _change_part(src, index, part, new):
     nodes = _feature_nodes(ast.parse(src))
     stmt, block, _ = nodes[index]
     call = _call_of(stmt)
-    arg = call[2].get(FEATURE_TYPES[f["kind"]]["sketch_arg"]) if call else None
-    sketch = _sketch_name(ast.get_source_segment(src, arg[0])) if arg else None
+    sketch_arg = FEATURE_TYPES[f["kind"]].get("sketch_arg")
+    arg = call[2].get(sketch_arg) if call and sketch_arg else None
+    hole = _hole_parts(stmt)
+    at = _hole_points(hole[0]) if hole else None
+    sketch = _sketch_name(ast.get_source_segment(src, arg[0])) if arg else at["sketch"] if at else None
     prev = feats[index - 1] if index > 0 else None
     if (sketch and prev and prev["name"] == sketch and prev["kind"] == "sketch" and nodes[index - 1][1] is block
             and not any(sketch in g["refs"] for g in feats if g["index"] not in (index - 1, index))):
@@ -1197,6 +1303,15 @@ def insert_feature(src, after, kind, params):
         raise ValueError("This file has no `with BuildPart()` block to add to.")
     params = dict(params)
     after = after if isinstance(after, int) else None  # JS null arrives as JsNull
+    part = params.pop("part", None)
+    part = part.strip() if isinstance(part, str) and part.strip() else None
+    if not part and kind in ("fillet", "chamfer", "mirror"):  # the part of its edges, or of the face it mirrors about
+        expr = params.get("objects" if kind != "mirror" else "about")
+        part = _part_of_expr(src, expr, None) if isinstance(expr, str) else None
+    if not part and kind == "hole":  # the part of the face its sketch is on, else the sketch's part
+        at = params.get("locations")
+        target = _hole_points(ast.parse(f"Locations({at})", mode="eval").body) if isinstance(at, str) and _parses(f"Locations({at})") else None
+        part = _sketch_part(src, target["sketch"]) if target else None
     name = None
     if kind == "sketch" and any("Constrained()" in line for line in params.get("body") or []):
         src = _ensure_import(src, "caad", "Constrained")
@@ -1228,7 +1343,19 @@ def insert_feature(src, after, kind, params):
         lines = [f"{name} = {_plane_expr({**parts, 'base': base})}"]
     else:
         lines = _create(kind, params)
-    return {**_place(src, after, lines), "name": name}
+    placed = _place(src, after, lines)
+    if part and kind in _PART_KINDS and part != analyze(placed["src"])["features"][placed["index"]]["part"]:
+        placed["src"] = _change_part(placed["src"], placed["index"], part, False)
+    return {**placed, "name": name}
+
+
+def _sketch_part(src, sketch):
+    """The part a sketch is about: the part its plane is a face of (`BuildSketch(base.faces()…)`), else its block's."""
+    for stmt, _, part in _feature_nodes(ast.parse(src)):
+        if isinstance(stmt, ast.With) and isinstance(stmt.items[0].optional_vars, ast.Name) and stmt.items[0].optional_vars.id == sketch:
+            on = stmt.items[0].context_expr.args[:1]
+            return (_part_of_expr(src, ast.get_source_segment(src, on[0]), part) if on else None) or part
+    return None
 
 
 def _place(src, after, lines):

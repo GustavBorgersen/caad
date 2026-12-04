@@ -128,6 +128,10 @@ The kernel runs the file as today. Every part is built as drawn and the caad hel
   - *New part* writes a new block;
   - adding to an earlier part writes `with <part>:`;
   - a new part drawn on another part gets its Fastened mate (rule 2).
+- **The other features work on one part** (added 2026-12-04: they used to land in the last part's block, at the rollback bar, so a fillet of an earlier part's edges silently did nothing and a mirror mirrored the last part). Each goes into its part's block (`with <part>:` at the bar, the block split when needed), as a moved extrude does:
+  - *Fillet* and *Chamfer* go where their edges are: the part their selector names, also when the edges are changed in the dialog. Edges of two parts are refused (one fillet per part).
+  - *Hole* gets a *Part* field (the parts made before it; no new part, it would have nothing to drill). A new hole drills the part of the face selected in the view, else the part its sketch is on (`BuildSketch(base.faces()…)`), else its sketch's block's; its sketch goes along when only the hole uses it.
+  - *Mirror* has *Mirror* (a part), *Into* (*Itself*, or *New part* with a name, prefilled `<part>_mirrored`) and *About*: XY, XZ, YZ, the plane features, or a flat face selected in the view (*Use selection*: `Plane(<face selector>)`), which may be a face of another part. Into itself is `with base: mirror(about=…)` (the mirror image added to the part); a new part is `with BuildPart() as base_mirrored: mirror(base.part, about=…)`, a mirrored copy (left and right hand). A new mirror is about the selected flat face, of that face's part, else about YZ.
 
 ## Outside CAAD
 

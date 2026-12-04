@@ -206,6 +206,53 @@ with BuildPart() as tray:
   await app.shot("parts-new-part.png");
 });
 
+step("fillet and mirror on the first of two parts: in its block; mirror about its face into a new part", async () => {
+  const path = "caad-examples/designs/pair.py";
+  const pair = `from build123d import *
+
+with BuildPart() as base:
+    Box(20, 20, 5)
+
+with BuildPart() as lid:
+    with Locations((40, 0, 0)):
+        Box(20, 20, 5)
+`;
+  const text = () => page.evaluate(() => window.caad.editor.text);
+  const built = (n) => page.waitForFunction((x) => window.caad.state.result?.timeline?.features?.length === x && window.caad.state.result.ok && !window.caad.state.result.preview && !window.caad.kernel.buildInflight, { timeout: 60_000 }, n);
+  const pick = async (kind, expr) => { // again until it holds: the selection before a rebuild is picked again after it
+    for (let i = 0; i < 5; i++) {
+      await page.evaluate(async ([k, e]) => {
+        const r = await window.caad.kernel.highlightIndices(e);
+        window.caad.viewer.onSelect((k === "edge" ? r.edges : r.faces).map((index) => ({ kind: k, index })));
+      }, [kind, expr]);
+      const held = await page.waitForFunction((x) => window.caad.state.selection.length === 1 && window.caad.state.selection[0].items[0]?.kind === x, { timeout: 5000 }, kind).then(() => true, () => false);
+      if (held && (await new Promise((r) => setTimeout(r, 1000)).then(() => page.evaluate((x) => window.caad.state.selection[0]?.items[0]?.kind === x, kind)))) return;
+    }
+    throw new Error(`could not select ${expr}`);
+  };
+  await page.evaluate(async ([p, src]) => { await window.caad.state.workspace.write(p, src); await window.caad.refresh(); await window.caad.openPart(p); }, [path, pair]);
+  await page.waitForFunction((p) => window.caad.state.path === p && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, path);
+  await pick("edge", "base.edges().filter_by(Axis.Z)");
+  await page.click('#commands [data-command="fillet"]');
+  await page.waitForSelector("#feature-panel:not([hidden]) .row", { timeout: 30_000 });
+  await page.click("#feature-panel .primary");
+  await built(3);
+  check((await text()).endsWith("        Box(20, 20, 5)\n\nwith base:\n    fillet(base.edges().filter_by(Axis.Z), radius=1)\n"), "the fillet is base's: `with base:`", await text());
+  await pick("face", "base.faces().sort_by(Axis.X)[0]");
+  await page.click('#commands [data-command="mirror"]');
+  await page.waitForSelector('#feature-panel:not([hidden]) [data-field="into"] select', { timeout: 30_000 });
+  const fields = await page.$$eval("#feature-panel .row select", (s) => Object.fromEntries(s.map((x) => [x.closest(".row").dataset.field, x.value])));
+  check(fields.of === "base" && fields.into === "" && /^Plane\(base\.faces\(\)/.test(fields.about), "Mirror base, into itself, about the selected face", fields);
+  await page.select('#feature-panel [data-field="into"] select', "<new>");
+  const name = await page.waitForSelector('#feature-panel [data-field="new_part"] input', { timeout: 5000 });
+  check(await name.evaluate((i) => i.value) === "base_mirrored", "the new part's name: base_mirrored");
+  await page.click("#feature-panel .primary");
+  await page.waitForFunction(() => window.caad.state.result?.timeline?.parts?.length === 3 && !window.caad.state.result.preview && !window.caad.kernel.buildInflight, { timeout: 60_000 });
+  check(/\nwith BuildPart\(\) as base_mirrored:\n    mirror\(base\.part, about=Plane\(base\.faces\(\)[^\n]*\)\)\n$/.test(await text()), "a mirrored copy of base as its own part", await text());
+  const r = await result();
+  check(r.ok && r.parts.join() === "base,lid,base_mirrored", "three parts", r);
+});
+
 step("a part without a solid: not listed; deleting the last solid of a part whose sketch another part uses removes it", async () => {
   const path = "caad-examples/designs/shared.py";
   const shared = `from build123d import *
