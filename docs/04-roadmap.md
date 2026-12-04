@@ -73,7 +73,7 @@ It ships as small steps, each a complete pull request into `main` with the agent
 | **4 — Designs folder and new examples** | **Done 2026-12-02:** `parts/` → `designs/`, parts under their design in the Files tree (open, mark, rename), *New design*, the examples in `designs/` with the snap-fit box and lid as one design; `load_part(path, part)` for the agent |
 | **5 — Export per part and design** | **Done 2026-12-02:** right-click a part (parts list, Files tree, view) to export it alone into `exports/<design>/`; a design or the top bar's *Export*: STEP as one assembly with the parts named (`exports/<design>.step`), STL one file per part; `export_part` with `part` |
 | **6 — Import** (08b) | **Done 2026-12-03:** *Insert part* (<kbd>I</kbd>, or *Insert into …* in the Files tree): parts of other designs (linked) and STEP files from outside CAAD (copied into `imports/`, an assembly as one part or one per body), each a new part at the rollback bar, used as is or built on; renames follow into importing designs; *Import STEP file…* copies into `imports/` alone; a part is listed (parts list, Files tree) once it has a solid, the parts list also for one part |
-| **7 — Mate syntax** | The design brainstorm before mates |
+| **7 — Mate syntax** | **Agreed 2026-12-04:** a named top-level statement whose arguments are geometry, the part taken from each selector (`lid_hinge = revolute(<box's edge>, <lid's edge>, angle=60, range=(0, 110))`), `fastened(lid, knob)`, values as keyword arguments, `place(part, Location(…))` for free parts; `caad.assembly()` outside CAAD ([08](08-parts-and-mates.md), *Mate syntax*) |
 | **8+ — Mates** (08c) **and dragging** (08d) | Fastened, Revolute, Slider, Cylindrical, Ball as one-line `caad` helpers; placed after the run along the mate tree; a Fastened mate written when a part is drawn on another; the mate dialog (<kbd>M</kbd>); assembly STEP; dragging parts within their free directions, the value written on release |
 | **Drawing for the agent** | Independent, can go in between: a pen mode draws on the view (circle an area, sketch an arrow); a `get_annotation` tool gives the agent the picture *and* the faces/edges under the strokes with their selectors |
 
@@ -106,7 +106,7 @@ A print job is its own file in the project's `print/` folder, opened in a slice 
 | 05 | [Feature model and code round-trip](05-feature-model.md) | Built |
 | 06 | [Sketches and constraints](06-sketches.md) | 06a–06d built |
 | 07 | [Project structure](07-project-structure.md) | Built |
-| 08 | [Parts and mates](08-parts-and-mates.md) | Agreed; build order in steps (2026-12-01); steps 1–5 built |
+| 08 | [Parts and mates](08-parts-and-mates.md) | Agreed; build order in steps (2026-12-01); steps 1–6 built, mate syntax agreed (step 7) |
 | 09 | [Design goals, layout and workflow](09-design-and-workflow.md) | Agreed |
 | 10 | [Visual system](10-visual-system.md) | Agreed (direction A); built in 1.5e and 1.5f |
 | 11 | [Slicing](11-slicing.md) | Stub; details before phase 4 |
