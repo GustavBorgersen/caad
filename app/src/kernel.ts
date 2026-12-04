@@ -40,7 +40,7 @@ export type FeatureField = {
   name: string; label: string;
   type: "number" | "choice" | "bool" | "sketch" | "edges" | "faces" | "plane" | "expr" | "flip" | "name"; // name: a Python name, not an expression (a new part's)
   of?: string; template?: string; // flip: the expression is template with {} = field `of`'s expression; pick: {} = the selection
-  pick?: "face"; // a choice that can also take the face selected in the view (through template)
+  pick?: "face" | "any"; // a choice that can also take the face (any: one edge or face) selected in the view (through template)
   inward?: Record<string, string[]>; // flip, when field `of` holds the part's faces: on while these fields have one of these expressions
   options?: { expr?: string; label: string }[];
   show_if?: Record<string, string | null>;
@@ -140,6 +140,23 @@ export type BuildResult = {
   times: { build: number; mesh: number };
   gen: number;
   preview?: boolean; // set by the page: built from unsaved source for the feature dialog
+  /** Where the mates and place() rows put the parts (docs/08); none without them. */
+  assembly?: Assembly | null;
+};
+
+/** A 4×4 transform, row-major. */
+export type Matrix = number[];
+export type Mate = {
+  feature: number; kind: "fastened" | "revolute" | "slider"; a: string; b: string;
+  a_frame: Matrix; b_frame: Matrix; // each part's frame in its own (as-drawn) coordinates
+  value: number; range: [number, number] | null;
+};
+export type Assembly = {
+  placements: Record<string, Matrix>;
+  mates: Mate[];
+  by: Record<string, { mate: number; parent: string }>; // the mate (index in mates) that places a part
+  fixed: string[];
+  places: Record<string, number>; // a part's place() row (feature index)
 };
 
 export type Kind = "face" | "edge";
@@ -337,6 +354,16 @@ export class Kernel {
   /** Another design's source after part `old` of design `module` was renamed to `name`: its import of the part follows. */
   async renameImports(src: string, module: string, old: string, name: string): Promise<string> {
     return (await this.call<{ value: string }>("rename_imports", [src, module, old, name])).value;
+  }
+
+  /** Source with a mate row after feature `after` (null: at the end): {type, a, b, angle|position…} as expressions (docs/08). */
+  insertMate(src: string, after: number | null, params: Record<string, string>): Promise<{ src: string; index: number; name: string }> {
+    return this.call("insert_mate", [src, after, params]);
+  }
+
+  /** Source with part `part` placed at `matrix` (16 numbers, row-major): its place() row patched or added. */
+  async placePart(src: string, part: string, matrix: number[]): Promise<string> {
+    return (await this.call<{ value: string }>("place_part", [src, part, matrix])).value;
   }
 
   /**

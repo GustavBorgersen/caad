@@ -25,7 +25,8 @@ import math
 import sys
 import warnings
 
-__all__ = ["Constrained", "axis", "flip", "points", "regions", "step_body"]
+__all__ = ["Constrained", "assembly", "axis", "fastened", "flip", "place", "placements", "points", "regions",
+           "revolute", "slider", "step_body"]
 
 TOLERANCE = 1e-3  # stored geometry is rounded to 0.001 mm
 solves = []  # per solved sketch: {"line", "dof", "solver", "message"}; CAAD shows it in the timeline
@@ -737,6 +738,313 @@ def regions(sketch, *at):
     if len(faces) > 1:
         faces = faces[0].fuse(*faces[1:]).clean().faces()
     return Sketch([f.moved(pl) for pl in sketch.output_placements for f in faces])
+
+
+# --- Mates (docs/08): parts placed after the run, along a tree of mates ----------------------------
+#
+# Every part is built where it was drawn. The helpers only record mates and placements in the design's module
+# (its globals), so later features still see the parts as drawn; placements() and assembly() place them after.
+
+class Mate:
+    """A mate recorded by fastened(), revolute() or slider(): `kind`, the parts' names `a` (the part it attaches to)
+    and `b` (the part that moves), each part's frame as drawn (`frame_a`, `frame_b`: Locations), the value (`angle`
+    in degrees about the frames' Z, or `position` in mm along it), its `range` and the file's `line`."""
+
+    def __init__(self, kind, a, b, frame_a, frame_b, value, range_, line):
+        self.kind, self.a, self.b = kind, a, b
+        self.frame_a, self.frame_b = frame_a, frame_b
+        self.value, self.range, self.line = value, range_, line
+
+    @property
+    def angle(self):
+        return self.value if self.kind == "revolute" else None
+
+    @property
+    def position(self):
+        return self.value if self.kind == "slider" else None
+
+    def motion(self, value=None):
+        """The free movement at `value` (default: the mate's own) as a Location in the first part's frame."""
+        from build123d import Location
+        v = self.value if value is None else value
+        if self.kind == "revolute":
+            return Location((0, 0, 0), (0, 0, v))
+        if self.kind == "slider":
+            return Location((0, 0, v))
+        return Location()
+
+    def transform(self, value=None):
+        """Where b is relative to a: a's frame × the motion × b's frame⁻¹."""
+        return self.frame_a * self.motion(value) * self.frame_b.inverse()
+
+    def __repr__(self):
+        v = f", {self.value:g}" if self.kind != "fastened" else ""
+        return f"{self.kind}({self.a}, {self.b}{v})"
+
+
+def _user_globals():
+    """The globals of the user's file that called into caad: its design's module (the kernel's run namespace)."""
+    f = sys._getframe(1)
+    while f is not None and f.f_code.co_filename == __file__:
+        f = f.f_back
+    return f.f_globals if f is not None else {}
+
+
+def _records(g):
+    rec = g.get("__caad_mates__")
+    if rec is None:
+        rec = g["__caad_mates__"] = {"mates": [], "places": {}}
+    return rec
+
+
+def _design_parts(g):
+    """The design's parts in the file's order: [(name, builder)] of its BuildPart blocks."""
+    from build123d import BuildPart
+    out, seen = [], set()
+    for k, v in list(g.items()):
+        if isinstance(v, BuildPart) and not k.startswith("_") and id(v) not in seen:
+            seen.add(id(v))
+            out.append((k, v))
+    return out
+
+
+def _part_name(g, part, what):
+    """The name of a part given as its builder (`lid`) or its name."""
+    for name, b in _design_parts(g):
+        if part is b or part == name or part is getattr(b, "part", None):
+            return name
+    raise TypeError(f"{what}: {part!r} is no part of this design (give the part, as in `with BuildPart() as lid:`).")
+
+
+def _owner(g, geo, what):
+    """(part name, the edge or face) for one edge or face of a part (a one-item selector result works too)."""
+    from build123d import Edge, Face, ShapeList
+    if isinstance(geo, ShapeList):
+        if len(geo) != 1:
+            raise ValueError(f"{what}: select one edge or face, not {len(geo)}.")
+        geo = geo[0]
+    if not isinstance(geo, (Edge, Face)):
+        raise TypeError(f"{what}: give an edge or a face of a part (such as box.edges()...[-1]), not {geo!r}.")
+    for name, b in _design_parts(g):
+        shape = b.part
+        if shape is None or shape.is_null:
+            continue
+        pool = shape.edges() if isinstance(geo, Edge) else shape.faces()
+        if any(geo.is_same(x) for x in pool):
+            return name, geo
+    raise ValueError(f"{what}: that {type(geo).__name__.lower()} is on none of the design's parts.")
+
+
+def _perpendicular(z):
+    from build123d import Vector
+    ref = Vector(1, 0, 0) if abs(z.X) < 0.9 else Vector(0, 1, 0)
+    return (ref - z * ref.dot(z)).normalized()
+
+
+def _geometry(geo, what):
+    """What geometry gives a mate: ("axis" or "plane", origin, direction). A straight edge: its line (from its
+    middle); a circular edge: an axis through its centre along its normal; a cylindrical face: its axis; a flat face:
+    its centre and normal out of the part."""
+    from build123d import Axis, Edge, GeomType
+    if isinstance(geo, Edge):
+        if geo.geom_type == GeomType.LINE:  # the same direction whichever way the edge runs: its largest component positive
+            d = Axis(geo).direction.normalized()
+            big = max((d.X, d.Y, d.Z), key=abs)
+            return "axis", geo.center(), d if big > 0 else -d
+        if geo.geom_type == GeomType.CIRCLE:
+            return "axis", geo.arc_center, geo.normal().normalized()
+    else:
+        if geo.geom_type == GeomType.PLANE:
+            c = geo.center()
+            return "plane", c, geo.normal_at(c).normalized()
+        if geo.geom_type == GeomType.CYLINDER:
+            ax = geo.axis_of_rotation
+            d = ax.direction.normalized()
+            c = geo.center()
+            return "axis", ax.position + d * (c - ax.position).dot(d), d
+    raise ValueError(f"{what}: a mate takes a straight or circular edge, or a flat or cylindrical face.")
+
+
+def _frames(geo_a, geo_b, flip):
+    """Both parts' frames, B's oriented from A's so that geometry that already coincides gives no movement: along an
+    axis the same direction, origin the point on B's axis nearest A's origin; a flat face's frame faces against A's,
+    origin A's origin on B's plane. B's X is A's X (on B's plane). `flip` reverses B's Z."""
+    from build123d import Location, Plane
+    _, oa, za = geo_a
+    xa = _perpendicular(za)
+    kind_b, ob, nb = geo_b
+    if kind_b == "axis":
+        zb = nb if nb.dot(za) >= 0 else -nb
+        ob = ob + zb * (oa - ob).dot(zb)
+    else:
+        zb = -nb
+        ob = oa - nb * (oa - ob).dot(nb)
+    xb = xa - zb * xa.dot(zb)
+    xb = xb.normalized() if xb.length > 1e-6 else _perpendicular(zb)
+    if flip:
+        zb = -zb
+    return Location(Plane(origin=oa, x_dir=xa, z_dir=za)), Location(Plane(origin=ob, x_dir=xb, z_dir=zb))
+
+
+def _connected(rec, a, b):
+    """Are parts a and b already joined by the mates so far (a new mate between them would close a loop)?"""
+    seen, todo = {a}, [a]
+    while todo:
+        p = todo.pop()
+        for m in rec["mates"]:
+            for x, y in ((m.a, m.b), (m.b, m.a)):
+                if x == p and y not in seen:
+                    seen.add(y)
+                    todo.append(y)
+    return b in seen
+
+
+def _mate(kind, a, b, value, range_, flip):
+    g = _user_globals()
+    line = _caller()[0]
+    if kind == "fastened":
+        na, nb = _part_name(g, a, "fastened") if not _is_geometry(a) else _owner(g, a, "fastened")[0], \
+                 _part_name(g, b, "fastened") if not _is_geometry(b) else _owner(g, b, "fastened")[0]
+    else:
+        (na, ga), (nb, gb) = _owner(g, a, f"{kind}: the first"), _owner(g, b, f"{kind}: the second")
+    if na == nb:
+        raise ValueError(f"{kind}: both are on {na}; a mate joins two parts.")
+    rec = _records(g)
+    if _connected(rec, na, nb):
+        raise ValueError(f"{kind}({na}, {nb}) closes a loop: {nb} is already attached to {na} through other mates; not supported yet.")
+    if range_ is not None:
+        try:
+            lo, hi = (float(x) for x in range_)
+        except (TypeError, ValueError):
+            raise TypeError(f"{kind}: range is (min, max), not {range_!r}.") from None
+        if not lo <= value <= hi:
+            unit = "°" if kind == "revolute" else " mm"
+            raise ValueError(f"{kind}: {'angle' if kind == 'revolute' else 'position'} {value:g}{unit} is outside its range {lo:g} to {hi:g}.")
+        range_ = (lo, hi)
+    if kind == "fastened":
+        from build123d import Location
+        fa, fb = Location(), Location()
+    else:
+        fa, fb = _frames(_geometry(ga, f"{kind}: the first"), _geometry(gb, f"{kind}: the second"), flip)
+    m = Mate(kind, na, nb, fa, fb, float(value), range_, line)
+    rec["mates"].append(m)
+    return m
+
+
+def _is_geometry(x):
+    from build123d import Edge, Face, ShapeList
+    return isinstance(x, (Edge, Face, ShapeList))
+
+
+def fastened(a, b):
+    """Keep part b where it is relative to part a, as drawn (docs/08): `lid_fastened = fastened(box, lid)`.
+    a and b are the parts (or an edge or face of each)."""
+    return _mate("fastened", a, b, 0, None, False)
+
+
+def revolute(a, b, angle=0, range=None, flip=False):  # noqa: A002 - range is the mate's argument
+    """A hinge (docs/08): part b turns about an axis of part a, `angle` degrees from where it was drawn.
+    a and b are geometry, one of each part: a straight or circular edge or a cylindrical face (its axis), or a flat
+    face (its normal through its centre). range=(min, max) limits the angle; flip=True reverses b's axis."""
+    return _mate("revolute", a, b, angle, range, flip)
+
+
+def slider(a, b, position=0, range=None, flip=False):  # noqa: A002 - range is the mate's argument
+    """A slide (docs/08): part b moves along an axis of part a, `position` mm from where it was drawn. a and b as for
+    revolute(); range=(min, max) limits the position; flip=True reverses b's axis."""
+    return _mate("slider", a, b, position, range, flip)
+
+
+def place(part, location=None, fixed=None):
+    """Where a part is, when no mate places it (docs/08): `place(lid, Location((x, y, z), (rx, ry, rz)))` moves it
+    from where it was drawn. fixed=True fixes it there (it can't be dragged; parts mated to it follow it);
+    `place(box, fixed=False)` releases the first part, which is fixed by default. At most one per part."""
+    from build123d import Location
+    g = _user_globals()
+    name = _part_name(g, part, "place")
+    rec = _records(g)
+    if name in rec["places"]:
+        raise ValueError(f"{name} is placed already on line {rec['places'][name]['line']}: one place() per part.")
+    if location is not None and not isinstance(location, Location):
+        raise TypeError(f"place: the location is a Location((x, y, z), (rx, ry, rz)), not {location!r}.")
+    rec["places"][name] = {"location": location, "fixed": fixed, "line": _caller()[0]}
+
+
+def solve_mates(g):
+    """The design's parts placed along the mate tree: {"placements": {name: Location}, "by": {name: (mate, parent)},
+    "fixed": [names], "roots": [names]}. Roots are the fixed parts (by default the first part), then one part of each
+    group of parts not attached to them: the one with a place() row, else the first in the file."""
+    from build123d import Location
+    names = [n for n, _ in _design_parts(g)]
+    rec = g.get("__caad_mates__") or {"mates": [], "places": {}}
+    places = rec["places"]
+    mates = [m for m in rec["mates"] if m.a in names and m.b in names]
+
+    def is_fixed(n):
+        p = places.get(n)
+        return p["fixed"] if p and p["fixed"] is not None else bool(names) and n == names[0]
+
+    fixed = [n for n in names if is_fixed(n)]
+    pos, by, roots = {}, {}, []
+
+    def walk(root):
+        p = places.get(root)
+        pos[root] = p["location"] if p and p["location"] is not None else Location()
+        roots.append(root)
+        todo = [root]
+        while todo:
+            parent = todo.pop(0)
+            for m in mates:
+                if parent not in (m.a, m.b):
+                    continue
+                child = m.b if m.a == parent else m.a
+                if child in pos:
+                    continue
+                t = m.transform()
+                pos[child] = pos[parent] * (t if m.a == parent else t.inverse())
+                by[child] = (m, parent)
+                todo.append(child)
+
+    def group(start):
+        seen, todo = [start], [start]
+        while todo:
+            p = todo.pop(0)
+            for m in mates:
+                for x, y in ((m.a, m.b), (m.b, m.a)):
+                    if x == p and y not in seen:
+                        seen.append(y)
+                        todo.append(y)
+        return seen
+
+    for n in fixed:
+        if n not in pos:
+            walk(n)
+    for n in names:
+        if n not in pos:
+            members = group(n)
+            walk(next((x for x in members if x in places), members[0]))
+    return {"placements": pos, "by": by, "fixed": fixed, "roots": roots}
+
+
+def placements():
+    """{part name: Location} of the design's parts: where its mates and place() rows put them."""
+    return solve_mates(_user_globals())["placements"]
+
+
+def assembly():
+    """The design's parts where its mates put them, as a Compound labelled with the parts' names:
+    `export_step(assembly(), "box.step")`."""
+    from build123d import Compound
+    g = _user_globals()
+    pos = solve_mates(g)["placements"]
+    children = []
+    for name, b in _design_parts(g):
+        if b.part is None or b.part.is_null:
+            continue
+        s = b.part.moved(pos[name])
+        s.label = name
+        children.append(s)
+    return Compound(children=children)
 
 
 # --- Solving ------------------------------------------------------------------------------------
