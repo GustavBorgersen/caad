@@ -112,7 +112,7 @@ step("a hole feature: depth, then a counterbore with its own fields", async () =
   await dblclick(4);
   await panelOpen();
   let rows = await page.$$eval("#feature-panel .row", (r) => r.map((x) => x.dataset.field));
-  check(JSON.stringify(rows) === JSON.stringify(["kind", "locations", "radius", "depth"]) &&
+  check(JSON.stringify(rows) === JSON.stringify(["part", "kind", "locations", "radius", "depth"]) &&
     (await page.$eval('#feature-panel [data-field="depth"] input', (i) => i.placeholder)) === "through all", "hole fields (depth empty: through all)", rows);
   await page.select('#feature-panel [data-field="kind"] select', "CounterBoreHole");
   rows = await page.$$eval("#feature-panel .row", (r) => r.map((x) => x.dataset.field));
