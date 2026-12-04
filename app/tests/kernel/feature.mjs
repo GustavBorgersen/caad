@@ -39,7 +39,7 @@ describe("feature model", () => {
     check(f[1].label === "Extrude base, thickness" && f[5].label === "Fillet r = 5 mm", `labels: "${f[1].label}", "${f[5].label}"`);
     check(f[5].refs.length === 0 && features(bracket.replace("Rectangle(width, 40)", "Rectangle(width, 40)\n    extrude(base.sketch, amount=1)"))[3].refs.includes("base"), "refs name earlier features");
     const pump = features(example("pump_body.py"));
-    check(JSON.stringify(pump.map((x) => x.tier)) === JSON.stringify(["call", "call", "code", "code", "code", "type"]), "pump body: primitives are call features", pump.map((x) => x.tier));
+    check(JSON.stringify(pump.map((x) => x.tier)) === JSON.stringify(["call", "call", "call", "call", "code", "type"]), "pump body: primitives, also at positions, are call features", pump.map((x) => x.tier));
     f = features(named);
     check(!f[0].implicit && f[1].implicit && f[2].pending === undefined && JSON.stringify(f[3].pending) === '["loose"]',
       "a private sketch isn't pending; an extrude with a sketch doesn't consume pending ones");
@@ -459,3 +459,52 @@ with BuildPart() as p:
     check(/use step or stl/.test(tryCall("export_part", bracket, "bracket.py", "obj").error ?? ""), "unknown formats are refused");
   });
 });
+
+describe("any call at positions: a dialog with its arguments and At (#35)", () => {
+  const pump = example("pump_body.py");
+  test("read: At first (the Locations arguments), then the call's fields from its signature", () => {
+    call("run", pump, "pump_body.py");
+    const r = call("read_feature", pump, 3);
+    check(r.kind === "box" && r.tier === "call" && r.call === "Box", "the Box at two positions", r);
+    check(r.fields[0].name === "locations" && r.fields[0].expr === "(-33.5, 25, 26.5), (33.5, 25, 26.5)", "At: the positions", r.fields[0]);
+    check(["length", "width", "height", "mode"].every((n) => r.fields.some((f) => f.name === n)) && field(r, "length").expr === "13", "Box's own fields, with their values", r.fields.map((f) => f.name));
+  });
+  test("patch: At rewrites only the positions; the call's arguments as for any call", () => {
+    const moved = patch(pump, 3, { locations: "(-30, 25, 26.5), (30, 25, 26.5)" });
+    check(moved.includes("    with Locations((-30, 25, 26.5), (30, 25, 26.5)):\n"), "the Locations call's arguments", moved.split("\n").slice(15, 19));
+    check(moved.includes("        Box(13, 50, 17, mode=Mode.SUBTRACT)"), "the Box line untouched");
+    const wider = patch(pump, 3, { length: "15" });
+    check(wider.includes("with Locations((-33.5, 25, 26.5), (33.5, 25, 26.5)):\n        Box(15, 50, 17, mode=Mode.SUBTRACT)"), "length 13 → 15, positions kept");
+    check(call("run", wider, "pump_body.py").ok, "and it builds");
+    let refused = "";
+    try { patch(pump, 3, { locations: "" }); } catch (e) { refused = e.message; }
+    check(/required/.test(refused), "At can't be emptied", refused);
+  });
+  test("At a sketch's points: offered, and chosen", () => {
+    const src = `from build123d import *
+from caad import Constrained, points
+
+with BuildPart() as plate:
+    Box(40, 30, 4, align=(Align.CENTER, Align.CENTER, Align.MIN))
+
+    with BuildSketch(plate.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:
+        with Constrained() as c:
+            p1 = c.point(-10, 0)
+            p2 = c.point(10, 0)
+
+    with Locations((0, 0, 4)):
+        Cylinder(2, 6, align=(Align.CENTER, Align.CENTER, Align.MIN))
+`;
+    call("run", src, "plate.py");
+    const r = call("read_feature", src, 2);
+    check(r.kind === "cylinder" && r.fields[0].options.some((o) => o.expr === "*points(sk1)"), "At offers sk1's points", r.fields[0].options);
+    const pegs = patch(src, 2, { locations: "*points(sk1)" });
+    check(pegs.includes("with Locations(*points(sk1)):") && call("analyze", pegs).features[2].label === "Cylinder at sk1", "two pegs at sk1's points", pegs.split("\n").slice(-3).join(" | "));
+    const built = call("run", pegs, "plate.py");
+    check(built.ok && Math.abs(built.summary.volume - (40 * 30 * 4 + 2 * Math.PI * 4 * 6)) < 0.5, "and they're built there", built.summary);
+  });
+  test("holes keep their own dialog", () => {
+    check(call("analyze", example("bracket.py")).features[4].kind === "hole", "a hole is still a hole");
+  });
+});
+

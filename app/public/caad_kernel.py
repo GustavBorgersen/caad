@@ -338,23 +338,43 @@ def _bind(call, sig):
 _HOLES = ("Hole", "CounterBoreHole", "CounterSinkHole")
 
 
-def _hole_parts(stmt):
-    """(Locations call, hole call) of a `with Locations(...): Hole(...)` statement, else None."""
+def _located_parts(stmt):
+    """(Locations call, inner call) of a `with Locations(...): <one build123d call>` statement, else None: a feature
+    placed at positions, edited in a dialog with its positions as the "At" field (holes, and any call: #35)."""
     if not (isinstance(stmt, ast.With) and len(stmt.items) == 1 and len(stmt.body) == 1 and not stmt.items[0].optional_vars):
         return None
     loc, inner = stmt.items[0].context_expr, stmt.body[0]
     if not (isinstance(loc, ast.Call) and isinstance(loc.func, ast.Name) and loc.func.id == "Locations" and loc.args and not loc.keywords):
         return None
-    if isinstance(inner, ast.Expr) and isinstance(inner.value, ast.Call) and isinstance(inner.value.func, ast.Name) and inner.value.func.id in _HOLES:
+    if isinstance(inner, ast.Expr) and isinstance(inner.value, ast.Call) and isinstance(inner.value.func, ast.Name) \
+            and _signature(inner.value.func.id) is not None:
         return loc, inner.value
     return None
 
 
+def _hole_parts(stmt):
+    """(Locations call, hole call) of a `with Locations(...): Hole(...)` statement, else None."""
+    located = _located_parts(stmt)
+    return located if located and located[1].func.id in _HOLES else None
+
+
+def _located_label(src, loc, call):
+    """A located feature's label: "Cylinder at sk1" (a sketch's points), "Box at (0, 0, 5)" (one position), "Box × 4"."""
+    at = _hole_points(loc)
+    if at:
+        return f"{call.func.id} at {at['sketch']}"
+    if len(loc.args) == 1 and not isinstance(loc.args[0], ast.Starred):
+        seg = " ".join((ast.get_source_segment(src, loc.args[0]) or "").split())
+        return f"{call.func.id} at {seg if len(seg) <= 24 else seg[:23] + '…'}"
+    return f"{call.func.id} × {len(loc.args)}" if not any(isinstance(a, ast.Starred) for a in loc.args) else f"{call.func.id} at positions"
+
+
 def _call_of(stmt):
-    """The build123d call a statement consists of (a hole's call, for a hole), with its signature and bound arguments."""
-    hole = _hole_parts(stmt)
-    if hole:
-        call = hole[1]
+    """The build123d call a statement consists of (the call inside, for a located feature such as a hole), with its
+    signature and bound arguments."""
+    located = _located_parts(stmt)
+    if located:
+        call = located[1]
     elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Name):
         call = stmt.value
     else:
@@ -378,6 +398,12 @@ def _feature_info(stmt, src, planes=()):
     if imported:
         return {"tier": "code", "kind": "import", "label": lambda pending: imported}
     hole = _hole_parts(stmt)
+    located = _located_parts(stmt)
+    if located and not hole:  # any other call at positions (#35): its call's dialog, with At
+        if _call_of(stmt) is None:
+            return None
+        label = _located_label(src, *located)
+        return {"tier": "call", "kind": located[1].func.id.lower(), "located": True, "label": lambda pending: label}
     if isinstance(stmt, ast.With) and not hole:
         item = stmt.items[0]
         if _call_name(item.context_expr) != "BuildSketch":
@@ -702,10 +728,13 @@ def read_feature(src, index):
         return out
     call, sig, args = found
     hole = _hole_parts(stmt)
+    located = _located_parts(stmt)
     # The model before the feature, kept for feature_values: previews of the edit replace the latest run.
     env = globals()["_edit_env"] = _env()
     out["call"] = call.func.id
     out["fields"] = _fields(call.func.id, sig, "hole" if hole else None)
+    if located and not hole:  # where it goes first, as for holes (#35)
+        out["fields"] = [{"name": "locations", "label": "At", "type": "choice", "pseudo": True, "required": True, "default": None}] + out["fields"]
     for f in out["fields"]:
         if f["name"] == "kind" and hole:
             f.update(expr=call.func.id, value=None, error=None)
@@ -714,10 +743,10 @@ def read_feature(src, index):
             at = _hole_points(hole[0])
             f.update(expr=("True" if at and at[f["name"]] else None), value=None, error=None, required=False)
             continue
-        if f["name"] == "locations" and hole:
+        if f["name"] == "locations" and located:
             t = _Text(src)
-            at = _hole_points(hole[0])
-            f.update(expr=f"*points({at['sketch']})" if at else src[t.start(hole[0].args[0]):t.end(hole[0].args[-1])], value=None, error=None,
+            at = _hole_points(located[0])
+            f.update(expr=f"*points({at['sketch']})" if at else src[t.start(located[0].args[0]):t.end(located[0].args[-1])], value=None, error=None,
                      options=[{"expr": f"*points({g['name']})", "label": f"{g['name']} ({g['points']} point{'' if g['points'] == 1 else 's'})"}
                               for g in feats[:index] if g["kind"] == "sketch" and g["name"] and g.get("points")])
             continue
@@ -815,6 +844,24 @@ def _points_call(sketch, reverse, far):
     return f"*points({sketch}" + (", reverse=True" if reverse else "") + (f", far={far}" if far else "") + ")"
 
 
+def _patch_locations(src, loc, expr):
+    """A located feature's positions (the Locations arguments): another sketch's points keeps points()' flags."""
+    if not expr:
+        raise ValueError("The position (At) is required.")
+    t = _Text(src)
+    span = (t.start(loc.args[0]), t.end(loc.args[-1]))
+    at, new = _hole_points(loc), ast.parse(f"f({expr})", mode="eval").body if _parses(f"f({expr})") else None
+    if at and new is not None and len(new.args) == 1 and isinstance(new.args[0], ast.Starred):  # another sketch: keep the flags
+        target = _hole_points(ast.parse(f"Locations({expr})", mode="eval").body)
+        if target:
+            return src[:span[0]] + _points_call(target["sketch"], at["reverse"], at["far"]) + src[span[1]:]
+    try:
+        ast.parse(f"f({expr})", mode="eval")
+    except SyntaxError as e:
+        raise ValueError(f"At: {e.msg} in {expr!r}") from None
+    return src[:span[0]] + expr + src[span[1]:]
+
+
 def _patch_hole(src, stmt, name, expr):
     """A hole's "locations" (the Locations arguments) or "kind" (switching the class rewrites just the hole call,
     keeping the arguments the new class takes and giving the ones it needs a start from the radius)."""
@@ -832,16 +879,7 @@ def _patch_hole(src, stmt, name, expr):
     if not expr:
         raise ValueError(f"The hole's {'position' if name == 'locations' else 'type'} is required.")
     if name == "locations":
-        at, new = _hole_points(loc), ast.parse(f"f({expr})", mode="eval").body if _parses(f"f({expr})") else None
-        if at and new is not None and len(new.args) == 1 and isinstance(new.args[0], ast.Starred):  # another sketch: keep the flags
-            target = _hole_points(ast.parse(f"Locations({expr})", mode="eval").body)
-            if target:
-                return src[:span[0]] + _points_call(target["sketch"], at["reverse"], at["far"]) + src[span[1]:]
-        try:
-            ast.parse(f"f({expr})", mode="eval")
-        except SyntaxError as e:
-            raise ValueError(f"At: {e.msg} in {expr!r}") from None
-        return src[:t.start(loc.args[0])] + expr + src[t.end(loc.args[-1]):]
+        return _patch_locations(src, loc, expr)
     if expr not in _HOLES:
         raise ValueError(f"Unknown hole type {expr!r}.")
     if expr == call.func.id:
@@ -870,6 +908,8 @@ def _patch_one(src, index, name, expr):
         return _patch_plane(src, index, stmt, name, expr)
     if _hole_parts(stmt) and name in ("kind", "locations", "reverse", "far"):
         return _patch_hole(src, stmt, name, expr)
+    if name == "locations" and _located_parts(stmt):  # any call at positions (#35)
+        return _patch_locations(src, _located_parts(stmt)[0], expr)
     call, sig, args = _call_of(stmt)
     if expr is None and name not in sig.parameters and _hole_parts(stmt):
         return src  # a field of another hole type, hidden in the dialog
