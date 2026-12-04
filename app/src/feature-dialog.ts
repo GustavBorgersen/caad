@@ -15,8 +15,8 @@ export type FeatureDialogHost = {
   apply: (src: string) => Promise<void>;
   /** Closed without changes. */
   cancel: () => void;
-  /** Best selector for the selected edges or faces, if that's what is selected. */
-  selection: (kind: "edge" | "face") => string | null;
+  /** Best selector for the selected edges or faces, if that's what is selected ("any": one edge or face, for a mate). */
+  selection: (kind: "edge" | "face" | "any") => string | null;
   /** Show the regions of the sketch field's sketch in the view to pick (null: none); a click calls `toggle`. */
   regions: (r: SketchRegions | null, toggle: (index: number) => void) => void;
 };
@@ -122,7 +122,7 @@ export class FeatureDialog {
       row.querySelector<HTMLButtonElement>(".use")?.addEventListener("click", () => {
         const kind = field.pick ?? (field.type === "faces" || field.type === "sketch" ? "face" : "edge");
         const sel = this.host.selection(kind);
-        if (!sel) { this.say(`Select ${field.pick ? `a flat ${kind}` : `${kind}s`} in the view first.`, true); return; }
+        if (!sel) { this.say(`Select ${kind === "any" ? "one edge or face" : field.pick ? `a flat ${kind}` : `${kind}s`} in the view first.`, true); return; }
         const expr = field.pick && field.template ? field.template.replace("{}", sel) : sel;
         this.assign(name, expr);
         if (input instanceof HTMLSelectElement) this.render(); // the selection becomes an option
@@ -186,7 +186,7 @@ export class FeatureDialog {
       const opts = [...(f.options ?? [])];
       if (expr !== null && !opts.some((o) => (o.expr ?? null) === expr)) opts.push({ expr, label: expr });
       input = `<select>${opts.map((o) => `<option value="${esc(o.expr ?? "")}"${(o.expr ?? null) === expr ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`;
-      if (f.pick || sketch) input += `<button class="use" title="Use the ${sketch ? "faces" : f.pick} selected in the view">Use selection</button>`;
+      if (f.pick || sketch) input += `<button class="use" title="Use the ${sketch ? "faces" : f.pick === "any" ? "edge or face" : f.pick} selected in the view">Use selection</button>`;
     } else if (f.type === "bool" && (expr === null || expr === "True" || expr === "False")) {
       input = `<input type="checkbox"${expr === "True" ? " checked" : ""}>`;
     } else if (f.type === "flip" && (expr === null || expr === this.flipped(f))) {

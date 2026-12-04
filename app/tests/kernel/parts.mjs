@@ -214,9 +214,10 @@ with BuildPart() as box:
     check(!call("read_feature", design, 0).fields.some((f) => f.name === "part"), "other features have no Part field");
   });
 
-  test("New part in the middle of a block: the block is split; the sketch goes along", () => {
+  test("New part in the middle of a block: the block is split; the sketch goes along; drawn on the box, so fastened to it", () => {
     const out = call("patch_feature", added.src, added.index, "extrude", { part: "<new>", new_part: "lid", amount: "2" });
     check(out === `from build123d import *
+from caad import fastened
 
 with BuildPart() as box:
     Box(60, 40, 25, align=(Align.CENTER, Align.CENTER, Align.MIN))
@@ -227,12 +228,14 @@ with BuildPart() as lid:
 
     extrude(sk1.sketch, amount=2)
 
+lid_fastened = fastened(box, lid)
+
 with box:
     fillet(box.edges().group_by(Axis.Z)[0], radius=1)
 `, "a new block between the box's features, the box again after it", out);
     const r = run(out);
-    check(r.ok && parts(r).join() === "box,lid" && r.timeline.features.map((f) => f.part).join() === "box,lid,lid,box", "builds: the same timeline, two parts", r.error);
-    const back = call("patch_feature", out, 2, "extrude", { part: "box" });
+    check(r.ok && parts(r).join() === "box,lid" && r.timeline.features.map((f) => f.part ?? f.kind).join() === "box,lid,lid,mate,box", "builds: the same timeline plus the mate, two parts", r.error);
+    const back = call("patch_feature", call("delete_feature", out, 3), 2, "extrude", { part: "box" });
     check(back.includes("with BuildPart() as lid:\n    with BuildSketch") && back.includes("\nwith box:\n    extrude(sk1.sketch, amount=2)\n\n    fillet("),
       "back to the box: into the box's next block; the sketch stays, so the lid keeps a feature", back);
   });
@@ -465,5 +468,65 @@ export_step(Compound(children=[_x, _y]), "/tmp/asm.step")
       const alias = "from designs.snap_box import lid as box_lid\n";
       check(call("rename_imports", alias, "designs.snap_box", "lid", "cover") === "from designs.snap_box import cover as box_lid\n", "an alias stays");
     } finally { call("set_project", {}); }
+  });
+});
+
+// Mates (docs/08, the MVP of step 8): rows between part blocks, the run's assembly, the dialog, inserting, dragging.
+describe("mates", () => {
+  const two = `from build123d import *
+
+with BuildPart() as box:
+    Box(40, 30, 20)
+
+with BuildPart() as lid:
+    with BuildSketch(box.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:
+        Rectangle(40, 30)
+    extrude(sk1.sketch, amount=3)
+`;
+  const hinge = { a: "box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[-1]", b: "lid.edges().filter_by(Axis.X).group_by(Axis.Z)[0].sort_by(Axis.Y)[-1]" };
+  const mated = call("insert_mate", two, null, { type: "revolute", ...hinge, angle: "90" });
+  const m = (r, part) => r.assembly.placements[part];
+
+  test("a mate is a timeline row with no part; the run places the moving part", () => {
+    check(mated.index === 3 && mated.name === "lid_revolute" && mated.src.includes("from caad import revolute\n"), "appended, named, imported", mated);
+    const r = call("run", mated.src);
+    const f = r.timeline.features[3];
+    check(r.ok && f.kind === "mate" && f.part == null && f.label.includes("Revolute box ↔ lid · 90°"), "the row", f);
+    check(r.assembly.by.lid.parent === "box" && r.assembly.fixed.includes("box") && m(r, "box").join() === "1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1", "box fixed, lid placed by the mate", r.assembly);
+    const p = m(r, "lid"), hingeY = 15, hingeZ = 10; // a point on the hinge stays put
+    near(p[4] * hingeY + p[6] * hingeZ + p[7], hingeY, 1e-6, "the hinge line stays: y");
+    near(p[8] * hingeY + p[10] * hingeZ + p[11], hingeZ, 1e-6, "the hinge line stays: z");
+    near(Math.abs(p[5]), 0, 1e-6, "turned 90°");
+    check(call("run", mated.src, "part.py", 2).assembly == null || !call("run", mated.src, "part.py", 2).assembly.mates.length, "rolled back before it: no mate");
+  });
+
+  test("the dialog: type, both selections, the value; switching type renames", () => {
+    const d = call("read_feature", mated.src, 3);
+    check(d.fields.map((f) => f.name).join() === "type,a,b,angle,position,range,flip" && d.fields[3].expr === "90", "fields", d.fields);
+    const s = call("patch_feature", mated.src, 3, "mate", { type: "slider", angle: null, position: "5" });
+    check(s.includes("lid_slider = slider(") && s.includes("position=5)") && !s.includes("angle="), "a slider now", s);
+    check(call("run", s).ok, "builds");
+    const fast = call("patch_feature", mated.src, 3, "mate", { angle: "-45" });
+    check(fast.includes("angle=-45") && call("run", fast).ok, "the angle", fast);
+  });
+
+  test("errors: a part made later, a loop, both sides on one part", () => {
+    check(/made later/.test(tryCall("insert_mate", two, 0, { type: "fastened", a: "box", b: "lid" }).error), "lid isn't made yet");
+    const loop = call("insert_mate", mated.src, null, { type: "fastened", a: "lid", b: "box" }).src;
+    check(!call("run", loop).ok || call("run", loop).timeline.features.some((f) => f.error), "a loop is an error");
+    check(/two parts/.test(tryCall("insert_mate", two, null, { type: "fastened", a: "box.faces()[0]", b: "box.faces()[1]" }).error), "one part");
+    const same = mated.src.replace(hinge.b, "box.edges()[0]");
+    const bad = call("run", same);
+    check(bad.timeline.features.at(-1).status === "error" && /two parts/.test(bad.error?.message ?? ""), "written by hand: an error on the row", bad.error);
+  });
+
+  test("dragging a free part writes place(); again patches it; deleting a mate removes its row", () => {
+    const p = call("place_part", two, "lid", [0, -1, 0, 10, 1, 0, 0, 0, 0, 0, 1, 5, 0, 0, 0, 1]);
+    check(p.endsWith("place(lid, Location((10, 0, 5), (0, 0, 90)))\n"), "appended", p);
+    const r = call("run", p);
+    near(m(r, "lid")[3], 10, 1e-6, "moved");
+    const again = call("place_part", p, "lid", [1, 0, 0, 1, 0, 1, 0, 2, 0, 0, 1, 3, 0, 0, 0, 1]);
+    check(again.endsWith("place(lid, Location((1, 2, 3)))\n") && (again.match(/place\(/g) ?? []).length === 1, "patched", again);
+    check(!call("delete_feature", mated.src, 3).includes("revolute("), "deleted");
   });
 });
