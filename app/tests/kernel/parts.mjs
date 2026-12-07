@@ -502,12 +502,104 @@ with BuildPart() as lid:
 
   test("the dialog: type, both selections, the value; switching type renames", () => {
     const d = call("read_feature", mated.src, 3);
-    check(d.fields.map((f) => f.name).join() === "type,a,b,angle,position,range,flip" && d.fields[3].expr === "90", "fields", d.fields);
+    check(d.fields.map((f) => f.name).join() === "type,a,b,angle,position,x,y,offset,reverse,range,x_range,y_range,flip" && d.fields[3].expr === "90", "fields", d.fields);
     const s = call("patch_feature", mated.src, 3, "mate", { type: "slider", angle: null, position: "5" });
     check(s.includes("lid_slider = slider(") && s.includes("position=5)") && !s.includes("angle="), "a slider now", s);
     check(call("run", s).ok, "builds");
     const fast = call("patch_feature", mated.src, 3, "mate", { angle: "-45" });
     check(fast.includes("angle=-45") && call("run", fast).ok, "the angle", fast);
+  });
+
+  test("reverse counts the value the other way and moves nothing at 0; flip turns the part over and keeps the direction", () => {
+    const lid = (more) => m(call("run", `from caad import revolute, slider\n${two}\n${more}\n`), "lid");
+    const sides = `${hinge.a}, ${hinge.b}`;
+    const same = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 1e-9);
+    const still = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    for (const [kind, value] of [["revolute", "angle"], ["slider", "position"]]) {
+      check(same(lid(`h = ${kind}(${sides}, reverse=True)`), still), `${kind}: reversed, at 0 it stays as drawn`);
+      check(same(lid(`h = ${kind}(${sides}, ${value}=30, reverse=True)`), lid(`h = ${kind}(${sides}, ${value}=-30)`)), `${kind}: reversed, 30 is -30`);
+    }
+    const front = (p) => p[9] * -15 + p[10] * 10 + p[11]; // z of the lid's lower front edge, at 10 when closed
+    check(front(lid(`h = revolute(${sides}, angle=30, reverse=True)`)) > 20, "reversed, the lid opens upwards");
+    const at0 = lid(`h = slider(${sides}, flip=True)`), at5 = lid(`h = slider(${sides}, position=5, flip=True)`);
+    near(at0[10], -1, 1e-9, "flipped: upside down");
+    near(at5[3] - at0[3], lid(`h = slider(${sides}, position=5)`)[3], 1e-9, "flipped, it still slides the same way");
+  });
+
+  test("planar: the faces together and parallel, x and y along them, offset the gap; a slider needs a direction", () => {
+    const block = `from build123d import *
+from caad import planar, slider
+
+with BuildPart() as box:
+    Box(40, 30, 20)
+
+with BuildPart() as block:
+    with Locations((5, 4, 30)):
+        Box(10, 10, 10)
+
+`;
+    const on = (axis, more = "") => call("run", `${block}m = planar(box.faces().sort_by(Axis.${axis})[-1], block.faces().sort_by(Axis.${axis})[0]${more})\n`);
+    const moved = (r) => [3, 7, 11].map((i) => +m(r, "block")[i].toFixed(6)).join();
+    check(moved(on("Z")) === "0,0,-15", "down onto the box, not sideways");
+    check(moved(on("Z", ", x=3, y=2, offset=1")) === "3,2,-14", "x, y and a gap");
+    check(moved(on("Y", ", x=3, y=2")) === "3,16,2", "on a side: y is up");
+    check(/x 9 mm is outside its range 0 to 5/.test(on("Z", ", x=9, x_range=(0, 5)").error?.message), "its range");
+    const r = on("Z", ", x=3");
+    check(/Planar box ↔ block · 3, 0 mm/.test(r.timeline.features.at(-1).label) && r.assembly.mates[0].x === 3, "the row", r.timeline.features.at(-1));
+    const bad = call("run", `${block}m = slider(box.faces().sort_by(Axis.Z)[-1], block.faces().sort_by(Axis.Z)[0])\n`);
+    check(/Use planar/.test(bad.error?.message), "a slider of two flat faces says what to use", bad.error);
+    const was = `${block}block_slider = slider(box.faces().sort_by(Axis.Z)[-1], block.faces().sort_by(Axis.Z)[0], position=4, reverse=True)\n`;
+    const now = call("patch_feature", was, 2, "mate", { type: "planar", position: null, reverse: null });
+    check(now.includes("block_planar = planar(") && !/position|reverse/.test(now.split("block_planar")[1]) && call("run", now).ok, "changed to a Planar in the dialog", now);
+  });
+
+  test("the suggested direction: a positive value moves the part away from the one it attaches to", () => {
+    call("run", two);
+    check(call("mate_reverse", "revolute", hinge.a, hinge.b) === true, "the rear edges: reversed, so the lid opens upwards");
+    const front = (e) => e.replace("sort_by(Axis.Y)[-1]", "sort_by(Axis.Y)[0]");
+    check(call("mate_reverse", "revolute", front(hinge.a), front(hinge.b)) === false, "the front edges: not");
+    check(call("mate_reverse", "slider", "box.faces().sort_by(Axis.Z)[-1]", "lid.faces().sort_by(Axis.Z)[0]") === false, "a slide off the box's top: up");
+    check(call("mate_reverse", "slider", "box.faces().sort_by(Axis.Z)[0]", "lid.faces().sort_by(Axis.Z)[-1]") != null, "a slide off its bottom: some direction");
+    check(call("mate_reverse", "slider", hinge.a, hinge.b) == null, "along the edge: neither way is away");
+    check(call("mate_reverse", "revolute", "box", "lid") == null && call("mate_reverse", "fastened", hinge.a, hinge.b) == null, "no geometry, or nothing to reverse");
+  });
+
+  test("imported parts are no parts of this design: its own first part is fixed, and assembly() has only its parts", () => {
+    try {
+      call("set_project", { "designs/gear.py": "from build123d import *\nwith BuildPart() as shaft:\n    Cylinder(3, 30)\n" });
+      const src = `from build123d import *
+from caad import revolute
+from designs.gear import shaft
+
+with BuildPart() as motor:
+    Box(20, 20, 20)
+
+with BuildPart() as shaft1:
+    insert(shaft.part)
+
+shaft1_revolute = revolute(motor.faces().sort_by(Axis.Z)[-1], shaft1.faces().filter_by(GeomType.CYLINDER)[0])
+`;
+      const r = call("run", src, "designs/motor.py");
+      check(r.ok && r.assembly.fixed.join() === "motor" && r.assembly.by.shaft1.parent === "motor", "the motor is fixed", r.error ?? r.assembly);
+      const s = call("snippet", "import caad\nprint([c.label for c in caad.assembly().children])");
+      check(s.output.trim() === "['motor', 'shaft1']", "assembly(), also in a snippet", s);
+    } finally { call("set_project", {}); }
+  });
+
+  test("deleting what makes a part solid deletes its mates too, unless something else uses the part", () => {
+    const src = call("insert_mate", two, null, { type: "fastened", a: "box", b: "lid" }).src;
+    const bare = call("delete_feature", src, 2);
+    check(!bare.includes("fastened(") && bare.includes("as sk1:"), "the lid's extrude: its mate goes, its sketch stays", bare);
+    check(!call("delete_feature", bare, 1).includes("lid"), "then the sketch: the lid is gone");
+    const knob = `${src}
+with BuildPart() as knob:
+    with BuildSketch(lid.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk2:
+        Circle(4)
+    extrude(sk2.sketch, amount=6)
+`;
+    check(call("delete_feature", knob, 2).includes("fastened(box, lid)"), "a knob is drawn on the lid: the mate stays");
+    const fillet = src.replace("amount=3)\n", "amount=3)\n    fillet(lid.edges().group_by(Axis.Z)[-1], radius=1)\n");
+    check(call("delete_feature", fillet, 3).includes("fastened(box, lid)"), "the lid is still solid: the mate stays");
   });
 
   test("errors: a part made later, a loop, both sides on one part", () => {

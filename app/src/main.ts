@@ -5,6 +5,7 @@ import { command, currentMode, mountToolbar, refresh as refreshCommands, registe
 import { Editor } from "./editor";
 import { FeatureDialog } from "./feature-dialog";
 import { FilesPanel, PY_NAME } from "./files";
+import { SlideHandle, TurnHandle, type Handle } from "./handles";
 import { History } from "./history";
 import { icon } from "./icons";
 import { Kernel, type Assembly, type BuildResult, type ExportResult, type Feature, type ImportChoices, type ImportSource, type Kind, type Mate, type SelectInfo } from "./kernel";
@@ -16,12 +17,12 @@ import { newPartSource, num } from "./sketch-code";
 import { folderProblem } from "./browser";
 import { VERSION } from "./version";
 import { Sketcher, TOOLS } from "./sketcher";
-import { setTheme, themeChoice, type ThemeChoice } from "./theme";
+import { onThemeChange, setTheme, themeChoice, type ThemeChoice } from "./theme";
 import { focusedFeature, focusedPart, markCursor, renderParts, renderTimeline, type AddKind } from "./timeline";
 import { makeTools } from "./tools";
 import { ask, esc, inlineName, lastMessage, menu, message, mountMessages, popover, shortcutSheet, type MenuItem, type MenuSection } from "./ui";
 import { ViewCube } from "./viewcube";
-import { matrix4, rowMajor, Viewer, type GizmoMotion, type Pick } from "./viewer";
+import { matrix4, rowMajor, Viewer, type Pick } from "./viewer";
 import * as THREE from "three";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -124,7 +125,7 @@ async function rebuild(): Promise<BuildResult | null> {
   err.textContent = r.error ? `Line ${r.error.line ?? "?"}: ${r.error.message}` : "";
   statusLine(r, Math.round(performance.now() - t));
   refreshCommands();
-  updateGizmo();
+  updateHandle();
   return r;
 }
 
@@ -264,7 +265,7 @@ async function describeSelection(picks: { kind: Kind | "region"; index: number }
   state.selection = infos;
   renderSelection($("selection"), infos, viewer.selectedRegions, measures, (state.result?.timeline?.parts?.length ?? 0) > 1);
   refreshCommands();
-  updateGizmo();
+  updateHandle();
 }
 
 function clearSelection() {
@@ -272,7 +273,7 @@ function clearSelection() {
   state.selection = [];
   renderSelection($("selection"), []);
   refreshCommands();
-  updateGizmo();
+  updateHandle();
 }
 
 viewer.onSelect = (picks: Pick[]) => {
@@ -661,6 +662,7 @@ const featureDialog = new FeatureDialog($("feature-panel"), {
     viewer.setMesh(r.mesh, false, true, r.assembly?.placements);
     viewer.setSketches(r.sketches, false);
     viewer.setPlanes(r.planes);
+    updateHandle(); // a mate's
     statusLine(r);
     $("status").insertAdjacentHTML("afterbegin", "<span>Previewing</span>");
     return r.error?.message ?? null;
@@ -689,6 +691,7 @@ function endEditing() {
   document.body.classList.remove("editing-feature");
   viewer.setPreviewBase(null);
   state.active = null;
+  updateHandle();
   refreshCommands();
 }
 
@@ -803,7 +806,11 @@ async function removeFeature(f: Feature) {
   try { src = await kernel.deleteFeature(editor.text, f.index); }
   catch (e) { say((e as Error).message.replace(/^\w*Error: /, ""), true); return; }
   const uptoBefore = state.upto; // undoing the deletion rolls back to where it was
-  if (state.upto != null && state.upto >= f.index) state.upto--;
+  // Mate and place rows of a part left without a solid go with it, all or none (docs/08): the bar moves up by those before it.
+  const rows = (state.result?.timeline?.features ?? []).filter((g) => g.mate && g.index !== f.index && f.part && [g.mate.a, g.mate.b].includes(f.part));
+  const kept = new RegExp(`^(${[...rows.flatMap((g) => g.name ?? []), `place\\(${f.part}`, "fastened", "revolute", "slider", "planar"].join("|")})\\b`, "m").test(src);
+  const went = kept ? [] : rows;
+  if (state.upto != null) state.upto -= [f, ...went].filter((g) => g.index <= uptoBefore!).length;
   const label = f.name ?? f.label;
   const before = state.result?.timeline;
   const r = await applyCode(state.path, src, `${label} deleted`, false, uptoBefore);
@@ -811,7 +818,8 @@ async function removeFeature(f: Feature) {
   const gone = (before?.parts ?? []).filter((p) => p.name && r?.timeline && !r.timeline.parts.some((q) => q.name === p.name));
   const moved = (before?.features ?? []).filter((g) => g.name && gone.some((p) => p.name === g.part))
     .flatMap((g) => r?.timeline?.features.filter((h) => h.name === g.name).map((h) => `${g.name} moved to ${h.part}`) ?? []);
-  message(`${label} deleted${gone.length ? `; ${gone.map((p) => p.name).join(", ")}${moved.length ? ` had no solid left and is gone; ${moved.join(", ")}` : " had nothing left and is gone"}` : ""}`,
+  const mates = went.length ? `, with ${went.map((g) => g.name ?? g.label).join(", ")}` : "";
+  message(`${label} deleted${mates}${gone.length ? `; ${gone.map((p) => p.name).join(", ")}${moved.length ? ` had no solid left and is gone; ${moved.join(", ")}` : " had nothing left and is gone"}` : ""}`,
     { action: "Undo", run: () => undo() });
 }
 
@@ -1266,7 +1274,7 @@ function closeSketch() {
 // --- Mates (docs/08): the M command, and dragging parts in the ways their mates leave free -------------------------
 
 /** A new mate at the rollback bar, in its dialog: between the two selected edges or faces (one on each part; two
- * axes, straight or round edges or cylinders, make it a Revolute, else Fastened), else the first and last parts. */
+ * axes, straight or round edges or cylinders, make it a Revolute, two flat faces a Planar, else Fastened), else the first and last parts. */
 async function addMate() {
   if (featureDialog.open || sketcher.active || !state.path) return;
   const t = state.result?.timeline;
@@ -1285,7 +1293,10 @@ async function addMate() {
       sel.push(info.selectors[0].expr);
     }
     const axis = (x: Pick) => (x.kind === "edge" ? ["LINE", "CIRCLE"] : ["CYLINDER"]).includes(x.type);
-    params = { type: axis(p) && axis(q) ? "revolute" : "fastened", a: sel[0], b: sel[1] };
+    const flat = (x: Pick) => x.kind === "face" && x.type === "PLANE";
+    params = { type: axis(p) && axis(q) ? "revolute" : flat(p) && flat(q) ? "planar" : "fastened", a: sel[0], b: sel[1] };
+    // a positive value moves the part away: the lid opens
+    if (await kernel.mateReverse(params.type, params.a, params.b).catch(() => null)) params.reverse = "True";
   } else if (picks.length) {
     say("Select an edge or face on each of the two parts (Shift+click), then Mate; with nothing selected it fastens the last part to the first.");
     return;
@@ -1321,69 +1332,99 @@ function dragTarget(asm: Assembly, part: string): { mate: Mate; child: string } 
 }
 
 let dragging = false;
-/** The drag handle for the selected part, if a mate leaves it free (none while editing, sketching or rolled back). */
-function updateGizmo() {
+let handle: Handle | null = null;
+
+/**
+ * The handle in the view (handles.ts): for the selected part, the ways its first free mate (or no mate) leaves it, the
+ * release writing the new values; with a mate's dialog open, for that mate, the release filling in its fields. None
+ * while sketching, in other dialogs or rolled back.
+ */
+function updateHandle() {
   if (dragging) return;
+  handle?.dispose();
+  handle = null;
   const asm = state.result?.assembly;
+  if (!asm || !state.path || sketcher.active) return;
+  if (featureDialog.open) {
+    const i = asm.mates.findIndex((m) => m.feature === featureDialog.mate);
+    const child = Object.keys(asm.by).find((p) => asm.by[p].mate === i);
+    if (!state.result?.preview || i < 0 || !child) return;
+    handle = mateHandle(asm, asm.mates[i], child, (values) => {
+      dragging = false;
+      featureDialog.set(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, num(v)])));
+    });
+    return;
+  }
   const owners = new Set(state.selection.flatMap((i) => i.items).map((i) => i.part));
   const part = owners.size === 1 ? [...owners][0] : null;
   const feats = state.result?.timeline?.features ?? [];
-  if (!asm || typeof part !== "string" || !state.path || state.active !== null || featureDialog.open || sketcher.active || state.result?.preview
-    || (state.upto != null && state.upto < feats.length - 1) || Object.keys(asm.placements).length < 2) {
-    viewer.setGizmo(null);
-    return;
-  }
+  if (typeof part !== "string" || state.active !== null || state.result?.preview
+    || (state.upto != null && state.upto < feats.length - 1) || Object.keys(asm.placements).length < 2) return;
   const target = dragTarget(asm, part);
-  if (!target) { viewer.setGizmo(null); return; }
-  const base = { ...asm.placements };
-  const moving = movesWith(asm, "mate" in target ? target.child : target.root);
-  const show = (d: THREE.Matrix4) => viewer.setPlacements({ ...base, ...Object.fromEntries(moving.map((p) => [p, rowMajor(d.clone().multiply(matrix4(base[p])))])) });
+  if (!target) return;
   const write = async (src: Promise<string>, label: string) => {
     let out;
     try { out = await src; }
-    catch (e) { dragging = false; say((e as Error).message.replace(/^\w*Error: /, ""), true); viewer.setPlacements(base); return; }
+    catch (e) { dragging = false; say((e as Error).message.replace(/^\w*Error: /, ""), true); viewer.setPlacements(asm.placements); updateHandle(); return; }
     await applyCode(state.path!, out, label);
     dragging = false;
-    updateGizmo();
+    updateHandle();
   };
-  if ("mate" in target) {
-    const { mate, child } = target;
-    const sign = mate.b === child ? 1 : -1; // the value turns the moving side (b) about the mate's axis
-    const frame = matrix4(base[child]).multiply(matrix4(sign > 0 ? mate.b_frame : mate.a_frame));
-    const turn = mate.kind === "revolute";
-    const value = (m: GizmoMotion) => {
-      const v = mate.value + sign * (turn ? m.angle : m.along);
-      return mate.range ? Math.min(Math.max(v, mate.range[0]), mate.range[1]) : v;
-    };
-    const motion = (v: number) => {
-      const d = sign * (v - mate.value);
-      const m = turn ? new THREE.Matrix4().makeRotationZ(THREE.MathUtils.degToRad(d)) : new THREE.Matrix4().makeTranslation(0, 0, d);
-      return frame.clone().multiply(m).multiply(frame.clone().invert());
-    };
-    const name = feats[mate.feature]?.name ?? "the mate";
-    viewer.setGizmo({
-      frame: rowMajor(frame), mode: turn ? "turn" : "slide",
-      drag: (m) => { dragging = true; show(motion(value(m))); },
-      end: (m) => {
-        const v = +value(m).toFixed(turn ? 1 : 2);
-        if (Math.abs(v - mate.value) < 1e-9) { dragging = false; viewer.setPlacements(base); return; }
-        write(kernel.patchFeature(editor.text, mate.feature, "mate", { [turn ? "angle" : "position"]: num(v) }), `${name}: ${num(v)}${turn ? "°" : " mm"}`);
-      },
-    });
-  } else {
-    const { root } = target;
-    const at = viewer.partCenter(root) ?? [0, 0, 0];
-    const shift = (m: GizmoMotion) => new THREE.Matrix4().makeTranslation(...m.move);
-    viewer.setGizmo({
-      frame: rowMajor(new THREE.Matrix4().makeTranslation(...at)), mode: "move",
-      drag: (m) => { dragging = true; show(shift(m)); },
-      end: (m) => {
-        if (Math.hypot(...m.move) < 1e-9) { dragging = false; return; }
-        write(kernel.placePart(editor.text, root, rowMajor(shift(m).multiply(matrix4(base[root])))), `${root} moved`);
-      },
-    });
-  }
+  if ("root" in target) { handle = freeHandle(asm, target.root, (m) => write(kernel.placePart(editor.text, target.root, m), `${target.root} moved`)); return; }
+  const { mate, child } = target;
+  handle = mateHandle(asm, mate, child, (values) => {
+    if (!Object.keys(values).length) { dragging = false; viewer.setPlacements(asm.placements); return; }
+    const unit = mate.kind === "revolute" ? "°" : " mm";
+    const now = mate.kind === "planar" ? Object.entries(values).map(([k, v]) => `${k} ${num(v)}`).join(", ") : num(Object.values(values)[0]);
+    write(kernel.patchFeature(editor.text, mate.feature, "mate", Object.fromEntries(Object.entries(values).map(([k, v]) => [k, num(v)]))),
+      `${feats[mate.feature]?.name ?? "the mate"}: ${now}${unit}`);
+  });
 }
+
+/** Show `top` and the parts that move with it moved by `by` (world) from where the mates put them. */
+function showMoved(asm: Assembly, top: string, by: THREE.Matrix4) {
+  dragging = true;
+  viewer.setPlacements({ ...asm.placements, ...Object.fromEntries(movesWith(asm, top).map((p) => [p, rowMajor(by.clone().multiply(matrix4(asm.placements[p])))])) });
+}
+
+/** The handle for a mate that places `child`; `end` gets the values that changed, by their names in the code. */
+function mateHandle(asm: Assembly, mate: Mate, child: string, end: (values: Record<string, number>) => void): Handle | null {
+  if (mate.kind === "fastened") return null;
+  const sign = mate.b === child ? 1 : -1; // the values move the mate's second part; here the first one may be the one that moves
+  const frame = matrix4(asm.placements[child]).multiply(matrix4(sign > 0 ? mate.b_frame : mate.a_frame));
+  const a = matrix4(asm.placements[mate.a]).multiply(matrix4(mate.a_frame)); // its axes: the ways the values count
+  const [x, y, z] = [0, 1, 2].map((i) => new THREE.Vector3().setFromMatrixColumn(a, i).multiplyScalar(sign));
+  const name = state.result?.timeline?.features[mate.feature]?.name ?? mate.kind;
+  const spec = (keys: string[], values: number[], verb: string, by: (d: number[]) => THREE.Matrix4) => ({
+    part: child, values, title: `Drag to ${verb} ${child} (${name})`,
+    drag: (v: number[]) => showMoved(asm, child, by(v.map((n, i) => n - values[i]))),
+    end: (v: number[]) => end(Object.fromEntries(keys.map((k, i) => [k, v[i]] as const).filter(([, n], i) => Math.abs(n - values[i]) > 1e-9))),
+  });
+  const slide = (...dirs: THREE.Vector3[]) => (d: number[]) => new THREE.Matrix4().setPosition(dirs.reduce((p, dir, i) => p.addScaledVector(dir, d[i]), new THREE.Vector3()));
+  if (mate.kind === "revolute") {
+    const turn = ([d]: number[]) => frame.clone().multiply(new THREE.Matrix4().makeRotationZ(THREE.MathUtils.degToRad(sign * d))).multiply(frame.clone().invert());
+    return new TurnHandle(viewer, spec(["angle"], [mate.value], "turn", turn), frame, sign, mate.range);
+  }
+  if (mate.kind === "slider") return new SlideHandle(viewer, spec(["position"], [mate.value], "slide", slide(z)), [{ dir: z, range: mate.range }]);
+  y.multiplyScalar(mate.y_sign ?? 1);
+  return new SlideHandle(viewer, spec(["x", "y"], [mate.x ?? 0, mate.y ?? 0], "slide", slide(x, y)),
+    [{ dir: x, range: mate.x_range ?? null, name: "x" }, { dir: y, range: mate.y_range ?? null, name: "y" }], z);
+}
+
+/** The handle for a part no mate places: along X, Y and Z; `end` gets its new placement. */
+function freeHandle(asm: Assembly, root: string, end: (placement: number[]) => void): Handle {
+  const by = (v: number[]) => new THREE.Matrix4().makeTranslation(v[0], v[1], v[2]);
+  return new SlideHandle(viewer, {
+    part: root, values: [0, 0, 0], title: `Drag to move ${root}`,
+    drag: (v) => showMoved(asm, root, by(v)),
+    end: (v) => {
+      if (Math.hypot(...v) < 1e-9) { dragging = false; viewer.setPlacements(asm.placements); return; }
+      end(rowMajor(by(v).multiply(matrix4(asm.placements[root]))));
+    },
+  }, ["X", "Y", "Z"].map((name, i) => ({ name, range: null, dir: new THREE.Vector3().setComponent(i, 1) })));
+}
+
+onThemeChange(() => updateHandle()); // the handle's lines in the new colours
 
 // --- Commands, keys and menus (docs/09) -----------------------------------------------------------------------------
 
@@ -1404,7 +1445,7 @@ register(...PART.map(([kind, label, key, title]): Command => ({
 })));
 register({
   id: "mate", label: "Mate", icon: "mate", key: "m", mode: "part", toolbar: "main",
-  title: "Join two parts: select an edge or face on each (two axes make a hinge), else fastens the last part to the first",
+  title: "Join two parts: select an edge or face on each (two edges make a hinge, two flat faces slide on each other), else fastens the last part to the first",
   enabled: hasPart, run: () => addMate(),
 });
 register({

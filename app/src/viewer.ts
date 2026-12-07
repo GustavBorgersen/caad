@@ -2,7 +2,6 @@
 // and colouring. Z is up, as in build123d.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { TransformControls } from "three/examples/jsm/controls/TransformControls.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
@@ -30,14 +29,6 @@ export interface PointerTool {
 /** A face or edge of the part, or a region of a sketch no feature uses yet (`sketch`, and `at`: a point inside it in
  * the sketch's own coordinates, for regions(sk1, ...)). */
 export type Pick = { kind: "face" | "edge" | "region"; index: number; type: string; point: [number, number, number]; sketch?: string; at?: [number, number] };
-
-/**
- * A handle to drag parts with (docs/08, Dragging): at `frame` (a 4×4 world matrix, row-major), turning about its Z
- * ("turn"), sliding along its Z ("slide") or moving freely ("move"). `drag` gets how far it went from where the drag
- * began (degrees, mm along Z, or a world vector); `end` the same when released.
- */
-export type GizmoMotion = { angle: number; along: number; move: [number, number, number] };
-export type Gizmo = { frame: number[]; mode: "turn" | "slide" | "move"; drag: (m: GizmoMotion) => void; end: (m: GizmoMotion) => void };
 
 /** A 4×4 row-major matrix as three's. */
 export const matrix4 = (m: number[]) => new THREE.Matrix4().set(...(m as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number]));
@@ -121,10 +112,8 @@ export class Viewer {
   private data: Mesh | null = null; // as shown: each part where its placement puts it
   private drawn: Mesh | null = null; // as the kernel tessellated it: each part where it was drawn
   private placements: Record<string, number[]> = {};
-  private gizmo: TransformControls | null = null;
-  private gizmoSpec: Gizmo | null = null;
-  private proxy = new THREE.Object3D(); // what the gizmo moves
-  private proxyStart = { position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), z: new THREE.Vector3() };
+  /** Handles drawn in the view that aren't part of the model: left out of renders. */
+  readonly overlays = new THREE.Group();
   private faceOfTriangle = new Uint32Array(0);
   private faceVertices: [number, number][] = []; // [first vertex, last vertex] per face
   private facePart = new Uint8Array(0); // each face's part, in the order of mesh.parts
@@ -176,7 +165,7 @@ export class Viewer {
     const sun = this.sun;
     sun.position.set(1, -1, 2);
     this.camera.add(sun); // light follows the camera, so every side is readable
-    this.scene.add(this.camera);
+    this.scene.add(this.camera, this.overlays);
     new ResizeObserver(() => this.resize()).observe(el);
     this.bindPointer();
     this.resize();
@@ -266,69 +255,27 @@ export class Viewer {
     this.render();
   }
 
-  /** Where each part is shown (docs/08), by name. */
-  get partPlacements(): Record<string, number[]> { return this.placements; }
-
-  /** The middle of a part's box, where it is shown (null: no such part). */
-  partCenter(name: string): [number, number, number] | null {
-    const d = this.data, i = this.partNames.indexOf(name);
-    const p = d?.parts?.[i];
-    if (!d || !p) return null;
-    const box = new THREE.Box3(), v = new THREE.Vector3();
-    for (let f = p.faces[0]; f < p.faces[0] + p.faces[1]; f++) {
+  /** A part where it is shown, in the coordinates of `frame` (world): its box, and how far out from Z it reaches. */
+  partIn(name: string, frame: THREE.Matrix4): { box: THREE.Box3; radius: number } {
+    const d = this.data, p = d?.parts?.[this.partNames.indexOf(name)];
+    const inverse = frame.clone().invert(), box = new THREE.Box3(), v = new THREE.Vector3();
+    let radius = 0;
+    if (d && p) for (let f = p.faces[0]; f < p.faces[0] + p.faces[1]; f++) {
       const [lo, hi] = this.faceVertices[f];
-      for (let k = lo; k <= hi; k++) box.expandByPoint(v.fromArray(d.positions, 3 * k));
+      for (let k = lo; k <= hi; k++) {
+        box.expandByPoint(v.fromArray(d.positions, 3 * k).applyMatrix4(inverse));
+        radius = Math.max(radius, Math.hypot(v.x, v.y));
+      }
     }
-    if (box.isEmpty()) return null;
-    box.getCenter(v);
-    return [v.x, v.y, v.z];
+    return { box: box.isEmpty() ? new THREE.Box3(new THREE.Vector3(), new THREE.Vector3()) : box, radius };
   }
 
-  /** Show a handle to drag parts with, or none. */
-  setGizmo(g: Gizmo | null) {
-    this.gizmoSpec = g;
-    if (!g) {
-      if (this.gizmo?.object) this.gizmo.detach();
-      this.render();
-      return;
-    }
-    if (!this.gizmo) {
-      const tc = new TransformControls(this.camera, this.renderer.domElement);
-      tc.setSpace("local");
-      tc.setRotationSnap(THREE.MathUtils.degToRad(1));
-      tc.setTranslationSnap(0.5);
-      tc.addEventListener("change", () => this.render());
-      tc.addEventListener("dragging-changed", (e) => {
-        this.controls.enabled = !e.value;
-        if (!e.value && this.gizmoSpec) this.gizmoSpec.end(this.gizmoMotion());
-      });
-      tc.addEventListener("objectChange", () => this.gizmoSpec?.drag(this.gizmoMotion()));
-      this.scene.add(this.proxy, tc.getHelper());
-      this.gizmo = tc;
-    }
-    const tc = this.gizmo;
-    const scale = new THREE.Vector3();
-    matrix4(g.frame).decompose(this.proxy.position, this.proxy.quaternion, scale);
-    this.proxy.updateMatrixWorld();
-    this.proxyStart.position.copy(this.proxy.position);
-    this.proxyStart.quaternion.copy(this.proxy.quaternion);
-    this.proxyStart.z.set(0, 0, 1).applyQuaternion(this.proxy.quaternion);
-    tc.setMode(g.mode === "turn" ? "rotate" : "translate");
-    tc.setSpace(g.mode === "move" ? "world" : "local");
-    tc.showX = tc.showY = g.mode === "move";
-    tc.showZ = true;
-    tc.attach(this.proxy);
-    this.render();
-  }
-
-  /** The handle is under the pointer or being dragged: a press there is for it, not for selecting or turning. */
-  get gizmoActive(): boolean { return !!this.gizmo?.object && (this.gizmo.axis !== null || this.gizmo.dragging); }
-
-  private gizmoMotion(): GizmoMotion {
-    const s = this.proxyStart;
-    const d = s.quaternion.clone().invert().multiply(this.proxy.quaternion);
-    const move = this.proxy.position.clone().sub(s.position);
-    return { angle: THREE.MathUtils.radToDeg(2 * Math.atan2(d.z, d.w)), along: move.dot(s.z), move: [move.x, move.y, move.z] };
+  /** The ray from the camera through the pointer. */
+  ray(ev: PointerEvent): THREE.Ray {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.camera.updateMatrixWorld();
+    this.raycaster.setFromCamera(new THREE.Vector2(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1), this.camera);
+    return this.raycaster.ray.clone();
   }
 
   /** A dialog opened on the shown part: its later previews colour what they add or change. Null: no preview. */
@@ -589,7 +536,7 @@ export class Viewer {
 
   /** The camera's direction and up, for the view cube. */
   get orientation(): { quaternion: THREE.Quaternion } { return { quaternion: this.camera.quaternion }; }
-  onView(f: () => void) { this.viewListeners.add(f); }
+  onView(f: () => void): () => void { this.viewListeners.add(f); return () => { this.viewListeners.delete(f); }; }
 
   /** Repaint with the theme's colours. */
   private retheme() {
@@ -642,11 +589,9 @@ export class Viewer {
     cam.updateMatrixWorld();
     const res = this.lineResolution.clone();
     this.lineResolution.set(width, height);
-    const helper = this.gizmo?.getHelper();
-    const shown = helper?.visible ?? false;
-    if (helper) helper.visible = false; // the drag handle isn't part of the model
+    this.overlays.visible = false; // the drag handles aren't part of the model
     offscreen.render(this.scene, cam);
-    if (helper) helper.visible = shown;
+    this.overlays.visible = true;
     this.lineResolution.copy(res);
     this.scene.remove(cam);
     this.camera.add(this.sun);
@@ -774,6 +719,7 @@ export class Viewer {
 
   /** Where a point in the scene is on the canvas, in CSS pixels from its top left. */
   toScreen(at: THREE.Vector3): { x: number; y: number } {
+    this.camera.updateMatrixWorld(); // also right after a camera move, before the next render
     const p = at.clone().project(this.camera);
     const el = this.renderer.domElement;
     return { x: ((p.x + 1) / 2) * el.clientWidth, y: ((1 - p.y) / 2) * el.clientHeight };
@@ -878,6 +824,7 @@ export class Viewer {
     this.lineResolution.set(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    for (const f of this.viewListeners) f();
     this.render();
   }
 
@@ -989,7 +936,6 @@ export class Viewer {
     canvas.addEventListener("pointerdown", (ev) => {
       if (ev.button === 2) right = { x: ev.clientX, y: ev.clientY };
       down = { x: ev.clientX, y: ev.clientY };
-      if (ev.button === 0 && this.gizmoActive) { down = null; return; } // the handle's own drag
       if (ev.button === 0 && this.tool?.down?.(ev)) {
         taken = true;
         this.controls.enabled = false;

@@ -82,7 +82,7 @@ def _feature_nodes(tree):
     return out
 
 
-_MATES = ("fastened", "revolute", "slider")  # caad's mate helpers (docs/08)
+_MATES = ("fastened", "revolute", "slider", "planar")  # caad's mate helpers (docs/08)
 
 
 def _mate_call(stmt):
@@ -1488,12 +1488,32 @@ def _block_lines(lines, block):
     return out
 
 
+def _drop_mates(src, part):
+    """After a delete (docs/08): when `part` has nothing left that makes a solid, its mate and place rows go with it.
+    Otherwise, or when something else uses the part or one of those mates, the source as it is."""
+    info = analyze(src)
+    if any(p["name"] == part and p["solid"] for p in info["parts"]):
+        return src
+    tree = ast.parse(src)
+    rows = [s for (s, _, _), f in zip(_feature_nodes(tree), info["features"])
+            if f["kind"] in ("mate", "place") and part in (f["mate"]["a"], f["mate"]["b"])]
+    names = {part} | {s.targets[0].id for s in rows if isinstance(s, ast.Assign)}
+    skip = {id(n) for s in rows for n in ast.walk(s)} | {id(i.context_expr) for b, _, _ in _part_blocks(tree) for i in b.items}
+    if not rows or any(isinstance(n, ast.Name) and n.id in names and isinstance(n.ctx, ast.Load) and id(n) not in skip
+                       for n in ast.walk(tree)):
+        return src
+    lines = src.splitlines(keepends=True)
+    drop = set().union(*(_block_lines(lines, s) for s in rows))
+    return "".join(line for i, line in enumerate(lines) if i not in drop).rstrip() + "\n"
+
+
 def _tidy_part(src, part):
     """After a delete (docs/08): a part left with nothing, or with only named sketches and planes that other parts use,
     goes; each of those moves to just before its first use. Otherwise (anything else in it, its name used, or the
     file's only part) the source as it is."""
     if not part:
         return src
+    src = _drop_mates(src, part)
     tree = ast.parse(src)
     info = analyze(src)
     if len(info["parts"]) < 2:
@@ -1633,7 +1653,7 @@ def rename_feature(src, index, name, old=None):
 
 # --- Mates (docs/08): top-level rows that join two parts, and place rows that move a free part ------------------
 
-_MATE_TYPES = _choices(("fastened", "Fastened"), ("revolute", "Revolute"), ("slider", "Slider"))
+_MATE_TYPES = _choices(("fastened", "Fastened"), ("revolute", "Revolute"), ("slider", "Slider"), ("planar", "Planar"))
 _MATE_VALUE = {"revolute": ("angle", "°"), "slider": ("position", " mm")}
 
 
@@ -1642,6 +1662,8 @@ def _mate_label(name, m):
     text = f"{m.kind.capitalize()} {m.a} ↔ {m.b}"
     if m.kind in _MATE_VALUE:
         text += f" · {round(m.value, 3) + 0.0:g}{_MATE_VALUE[m.kind][1]}"
+    elif m.kind == "planar":
+        text += f" · {round(m.x, 3) + 0.0:g}, {round(m.y, 3) + 0.0:g} mm"
     return f"{name} · {text}" if name else text
 
 
@@ -1671,6 +1693,8 @@ def _mate_info(stmt, src, parts):
     if kind in _MATE_VALUE:
         key, unit = _MATE_VALUE[kind]
         text += f" · {seg(key) or '0'}{unit}"
+    elif kind == "planar":
+        text += f" · {seg('x') or '0'}, {seg('y') or '0'} mm"
     label = f"{name} · {text}" if name else text
     return {"tier": "type", "kind": "mate", "name": name, "label": lambda pending: label, "mate": {"type": kind, "a": a, "b": b}}
 
@@ -1698,21 +1722,32 @@ def _read_mate(src, feat, stmt, out):
                          field("location", "Location", "expr", placeholder="where it was drawn"),
                          field("fixed", "Fixed", "choice", options=_choices((None, "Default"), ("True", "Fixed"), ("False", "Free")))]
         return out
+    one, plane = {"type": ["revolute", "slider"]}, {"type": "planar"}
+    number = lambda name, label, when: {**field(name, label, "number"), "default": "0", "required": False, "show_if": when}  # noqa: E731
+    limits = lambda name, label, when: {**field(name, label, "expr", placeholder="(min, max); empty: no limit"), "show_if": when}  # noqa: E731
     out["fields"] = [
         {"name": "type", "label": "Type", "type": "choice", "pseudo": True, "required": True, "default": None,
          "expr": kind, "value": None, "error": None, "options": _MATE_TYPES},
         field("a", "Attach to", "choice", pick="any", options=options),
         field("b", "Moves", "choice", pick="any", options=options),
-        {**field("angle", "Angle (°)", "number", own=kind == "revolute"), "default": "0", "required": False, "show_if": {"type": "revolute"}},
-        {**field("position", "Position (mm)", "number", own=kind == "slider"), "default": "0", "required": False, "show_if": {"type": "slider"}},
-        {**field("range", "Range", "expr", placeholder="(min, max); empty: no limit"), "hide_if": {"type": "fastened"}},
-        {**field("flip", "Flip", "bool"), "hide_if": {"type": "fastened"}},
+        number("angle", "Angle (°)", {"type": "revolute"}),
+        number("position", "Position (mm)", {"type": "slider"}),
+        number("x", "X (mm)", plane),
+        number("y", "Y (mm)", plane),
+        number("offset", "Offset between the faces (mm)", plane),
+        # suggested by the dialog (mate_reverse) while these fields change, until the user sets it
+        {**field("reverse", "Reverse direction", "bool", auto=["type", "a", "b"],
+                 note="Reverse: the value counts the other way; at 0 nothing moves."), "show_if": one},
+        limits("range", "Range", one),
+        limits("x_range", "X range", plane),
+        limits("y_range", "Y range", plane),
+        {**field("flip", "Flip part over", "bool", note="Flip: the part that moves is turned over, end for end."), "hide_if": {"type": "fastened"}},
     ]
     return out
 
 
 def _patch_mate(src, index, kind, changes, before):
-    """patch_feature for a mate or place row. A mate's "type" renames its call (fastened, revolute, slider),
+    """patch_feature for a mate or place row. A mate's "type" renames its call (fastened, revolute, slider, planar),
     dropping the values the new type doesn't take, and its default name (`lid_revolute`) follows."""
     changes = {k: v if isinstance(v, str) else None for k, v in dict(changes).items()}  # JS null arrives as JsNull
     out = src
@@ -1820,6 +1855,30 @@ def insert_mate(src, after, params):
     return {"src": _ensure_caad_imports(out), "index": index, "name": name}
 
 
+def mate_reverse(kind, a, b):
+    """Should a new mate between the expressions `a` and `b` get reverse=True, so that a positive value moves the
+    second part away from the first (a lid opens, a drawer comes out; docs/08)? Evaluated on the parts as built now.
+    None when it can't tell: not two parts' geometry, or no direction is away (a shaft in its hole)."""
+    if kind not in _MATE_VALUE or "_current" not in globals():
+        return None
+    import caad
+    from build123d import CenterOf, Location, Vector
+    ns, env = _current["ns"], _env()
+    try:
+        (na, ga), (nb, gb) = (caad._owner(ns, eval(e, env), kind) for e in (a, b))
+        if na == nb:
+            return None
+        frames = caad._frames(caad._geometry(ga, kind), caad._geometry(gb, kind))
+        # each part's middle in the mate's frame (Z the axis), the mate at 0
+        pa, pb = ((f.inverse() * Location(ns[n].part.center(CenterOf.BOUNDING_BOX))).position for f, n in zip(frames, (na, nb)))
+    except Exception:  # noqa: BLE001 - only a suggestion
+        return None
+    away = pb - pa
+    step = Vector(-pb.Y, pb.X, 0) if kind == "revolute" else Vector(0, 0, 1)  # which way a positive value moves it
+    s = step.dot(away)
+    return None if abs(s) <= 1e-3 * step.length * away.length else s < 0
+
+
 def _location_text(matrix):
     """`Location((x, y, z), (rx, ry, rz))` for a 4×4 matrix (row-major, 16 numbers); no rotation: `Location((x, y, z))`."""
     from build123d import Location
@@ -1880,7 +1939,7 @@ def _matrix(loc):
 
 def _assembly(ns, feats, parts):
     """Where the run's mates and place rows put its parts, for the view (docs/08): {placements: {part: matrix},
-    mates: [{feature, kind, a, b, a_frame, b_frame, value, range}], by: {part: {mate, parent}}, fixed: [parts],
+    mates: [{feature, kind, a, b, a_frame, b_frame, value, range; a planar one's x, y, y_sign, x_range, y_range}], by: {part: {mate, parent}}, fixed: [parts],
     places: {part: feature}}. The view drags with it: it computes placements itself, with the same formula."""
     if not parts or parts[0][0] is None:
         return None
@@ -1895,7 +1954,9 @@ def _assembly(ns, feats, parts):
     built = {n for n, _ in parts}
     return {"placements": {n: _matrix(loc) for n, loc in solved["placements"].items() if n in built},
             "mates": [{"feature": feature(m.line), "kind": m.kind, "a": m.a, "b": m.b, "a_frame": _matrix(m.frame_a),
-                       "b_frame": _matrix(m.frame_b), "value": m.value, "range": list(m.range) if m.range else None}
+                       "b_frame": _matrix(m.frame_b), "value": m.value, "range": list(m.range) if m.range else None,
+                       **({"x": m.x, "y": m.y, "y_sign": m.y_sign, "x_range": list(m.x_range) if m.x_range else None,
+                           "y_range": list(m.y_range) if m.y_range else None} if m.kind == "planar" else {})}
                       for m in rec["mates"]],
             "by": {n: {"mate": order[id(m)], "parent": p} for n, (m, p) in solved["by"].items()},
             "fixed": [n for n in solved["fixed"] if n in built],

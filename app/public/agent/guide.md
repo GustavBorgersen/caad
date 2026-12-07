@@ -426,13 +426,13 @@ print("lid:", round(lid.part.volume), "mm³")
 
 ## Mates: where parts are and how they move
 
-Every part is built where it is drawn; mates and `place` only say where parts are put afterwards, never change their shape. A mate is a named top-level row between or after the part blocks (`from caad import fastened, revolute, slider, place`), shown in the timeline as `lid_hinge · Revolute box ↔ lid · 60°`:
+Every part is built where it is drawn; mates and `place` only say where parts are put afterwards, never change their shape. A mate is a named top-level row between or after the part blocks (`from caad import fastened, revolute, slider, planar, place`), shown in the timeline as `lid_hinge · Revolute box ↔ lid · 60°`:
 
 ```python
 from build123d import *
 from caad import fastened, revolute
 
-hinge_angle = 60
+hinge_angle = 60  # 0 is closed, as drawn
 
 with BuildPart() as box:
     Box(40, 30, 20)
@@ -443,14 +443,30 @@ with BuildPart() as lid:
 
     extrude(sk1.sketch, amount=3)
 
-lid_fastened = fastened(box, lid)
+lid_hinge = revolute(box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[-1],
+                     lid.edges().filter_by(Axis.X).group_by(Axis.Z)[0].sort_by(Axis.Y)[-1],
+                     angle=hinge_angle, range=(0, 110), reverse=True)
+
+with BuildPart() as knob:
+    with BuildSketch(lid.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk2:
+        Circle(4)
+
+    extrude(sk2.sketch, amount=6)
+
+knob_fastened = fastened(lid, knob)
 ```
 
-- `fastened(a, b)` keeps two parts as drawn relative to each other; CAAD writes it when the user draws a new part on another part's face. `revolute(a, b, angle=0, range=None, flip=False)` turns `b` about an axis (degrees), `slider(a, b, position=0, range=None, flip=False)` slides it along one (mm): `a` and `b` are an edge or face of each part, e.g. `revolute(box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[-1], lid.edges().filter_by(Axis.X).group_by(Axis.Z)[0].sort_by(Axis.Y)[-1], angle=hinge_angle, range=(0, 110))`. A straight or round edge or a cylinder gives an axis, a flat face a frame at its centre. The first argument is the part it attaches to, the second the part that moves; name a mate `<moving part>_<type>`.
-- Geometry already in place stays in place: an angle of 0 is the part as drawn. Use `flip=True` when it turns or slides the wrong way.
-- One parent per part: mates form a tree from the fixed parts (the first part, unless `place(part, fixed=True)` says otherwise); a loop, a mate within one part, or a value outside its `range` is an error at the mate.
+The lid opens 60° about the rear edges; the knob, drawn on the closed lid, goes with it.
+
+- `fastened(a, b)` keeps two parts as drawn relative to each other; CAAD writes it when the user draws a new part on another part's face. `revolute(a, b, angle=0, range=None, reverse=False, flip=False)` turns `b` about an axis (degrees), `slider(a, b, position=0, range=None, reverse=False, flip=False)` slides it along one (mm): `a` and `b` are an edge or face of each part. A slider needs a direction, so not two flat faces: give an edge of each part that runs the way it slides. A straight or round edge or a cylinder gives an axis, a flat face a frame at its centre. The first argument is the part it attaches to, the second the part that moves; name a mate `<moving part>_<type>`.
+- `planar(a, b, x=0, y=0, offset=0, x_range=None, y_range=None, flip=False)` puts a flat face of `b` on a flat face of `a`: `b` slides any way along the face, the faces stay parallel, and `offset` is the gap between them (mm). `x` and `y` count from where `b` was drawn, towards +X and +Y of the model on a horizontal face, and with `y` up (+Z) on a vertical one (`x` is then +X, or +Y on a face that looks along X). `flip=True` makes the faces look the same way instead of at each other.
+- Geometry already in place stays in place: at 0 the part is as drawn.
+- **It moves the wrong way: `reverse=True`.** The value counts the other way; at 0 nothing moves. Write mates so that a positive value opens or pulls out (the Mate dialog does this by itself): an edge's own direction is arbitrary, so check with `placements()` or a render and add `reverse=True` if the part goes into the other one.
+- **It sits the wrong way round: `flip=True`.** The moving part is turned over, end for end, also at 0 (a shaft put in from its other end). It doesn't change which way a positive value goes. Never use it to change direction.
+- One parent per part: mates form a tree from the fixed parts (the design's first part, not one it imports, unless `place(part, fixed=True)` says otherwise); a loop, a mate within one part, or a value outside its `range` is an error at the mate.
 - `place(lid, Location((x, y, z), (rx, ry, rz)))` puts a part that no mate places; one row per part.
-- The user adds a mate with **Mate** (<kbd>M</kbd>, an edge or face selected on each part) and edits it in its dialog (*Type*, *Attach to*, *Moves*, the value, *Range*, *Flip*); selecting a part shows a handle to drag it in the direction its first free mate allows, and releasing writes the new `angle`, `position` or `place(...)`. `edit_feature` changes a mate like any feature (`{"angle": "90"}`, `{"type": "slider"}`).
+- Deleting the last feature that makes a part solid deletes its mate and `place` rows too, unless something else uses the part.
+- The user adds a mate with **Mate** (<kbd>M</kbd>, an edge or face selected on each part) and edits it in its dialog (*Type*, *Attach to*, *Moves*, the value, *Reverse direction* = `reverse`, *Range*, *Flip part over* = `flip`); two flat faces make a Planar, two edges a Revolute. Selecting a part shows a grip to drag it the ways its first free mate allows, and releasing writes the new `angle`, `position`, `x` and `y`, or `place(...)`; with the mate's dialog open the grip fills in the dialog. `edit_feature` changes a mate like any feature (`{"angle": "90"}`, `{"type": "slider"}`).
 - In a snippet, `caad.placements()` gives each part's `Location` and `caad.assembly()` the placed parts as one labelled `Compound` (also outside CAAD: `export_step(assembly(), "box.step")`).
 
 ## Common mistakes

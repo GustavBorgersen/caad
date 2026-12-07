@@ -28,6 +28,7 @@ export type Feature = {
   name: string | null; // `with BuildSketch() as name`
   refs: string[]; // names of earlier features it uses
   part: string | null; // the part whose block holds it (docs/08)
+  mate?: { type: string; a: string | null; b: string | null }; // a mate or place row: the parts it names (docs/08)
   implicit?: boolean; // a sketch that adds its faces to the pending ones
   constrained?: boolean; // a constrained sketch (opens in the sketch editor; plain ones are converted first)
   points?: number; // a constrained sketch's drawn points: where points(sketch) puts holes
@@ -42,9 +43,10 @@ export type FeatureField = {
   of?: string; template?: string; // flip: the expression is template with {} = field `of`'s expression; pick: {} = the selection
   pick?: "face" | "any"; // a choice that can also take the face (any: one edge or face) selected in the view (through template)
   inward?: Record<string, string[]>; // flip, when field `of` holds the part's faces: on while these fields have one of these expressions
+  auto?: string[]; // a mate's reverse: suggested (mateReverse) when these fields change, until the user sets it
   options?: { expr?: string; label: string }[];
-  show_if?: Record<string, string | null>;
-  hide_if?: Record<string, string | null>; // hidden (and not written) while these fields have these expressions
+  show_if?: Record<string, string | string[] | null>; // a list: one of them
+  hide_if?: Record<string, string | string[] | null>; // hidden (and not written) while these fields have these expressions
   prefill?: string; // set when the field is shown without an expression (a new part's name: partN)
   extra?: boolean; // not one of the feature type's own fields
   placeholder?: string; // shown when empty ("through all" for a hole's depth)
@@ -147,9 +149,10 @@ export type BuildResult = {
 /** A 4×4 transform, row-major. */
 export type Matrix = number[];
 export type Mate = {
-  feature: number; kind: "fastened" | "revolute" | "slider"; a: string; b: string;
+  feature: number; kind: "fastened" | "revolute" | "slider" | "planar"; a: string; b: string;
   a_frame: Matrix; b_frame: Matrix; // each part's frame in its own (as-drawn) coordinates
   value: number; range: [number, number] | null;
+  x?: number; y?: number; y_sign?: number; x_range?: [number, number] | null; y_range?: [number, number] | null; // planar: along a_frame's X and Y (times y_sign)
 };
 export type Assembly = {
   placements: Record<string, Matrix>;
@@ -359,6 +362,12 @@ export class Kernel {
   /** Source with a mate row after feature `after` (null: at the end): {type, a, b, angle|position…} as expressions (docs/08). */
   insertMate(src: string, after: number | null, params: Record<string, string>): Promise<{ src: string; index: number; name: string }> {
     return this.call("insert_mate", [src, after, params]);
+  }
+
+  /** Should a mate between expressions `a` and `b` get reverse=True, so that a positive value moves the second part
+   * away from the first? Null: can't tell. */
+  async mateReverse(type: string, a: string, b: string): Promise<boolean | null> {
+    return (await this.call<{ value: boolean | null }>("mate_reverse", [type, a, b])).value ?? null;
   }
 
   /** Source with part `part` placed at `matrix` (16 numbers, row-major): its place() row patched or added. */

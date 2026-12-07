@@ -229,6 +229,14 @@ body.code-hidden:not(.docked) #toggle-code { display: flex; align-items: center;
 /* --- The view ------------------------------------------------------------------------------------------- */
 #view { grid-column: 2; position: relative; min-width: 0; min-height: 0; overflow: hidden; background: linear-gradient(180deg, var(--view-top), var(--view-bottom)); }
 #view > canvas { display: block; }
+/* The grips that move a part (handles.ts) */
+.handle { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.handle > * { position: absolute; left: 0; top: 0; }
+.handle .grip { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 2px solid var(--panel); border-radius: 50%; background: var(--accent); color: var(--on-accent); box-shadow: var(--shadow); cursor: grab; pointer-events: auto; touch-action: none; }
+.handle .grip svg { width: 18px; height: 18px; }
+.handle .grip:hover, .handle .grip.dragging { outline: 4px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.handle .grip.dragging { cursor: grabbing; }
+.handle .label { padding: 1px 7px; border-radius: 6px; background: var(--panel); border: 1px solid var(--line); color: var(--text); font: 600 var(--fs-s) var(--mono); white-space: nowrap; }
 #viewcube { position: absolute; top: 14px; right: 14px; width: 84px; height: 84px; border-radius: 12px; background: color-mix(in srgb, var(--panel) 70%, transparent); border: 1px solid var(--line); }
 #viewcube canvas { display: block; width: 100%; height: 100%; cursor: pointer; }
 #status { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 14px; color: var(--muted); font-size: var(--fs-s); pointer-events: auto; max-width: calc(100% - 400px); overflow: hidden; white-space: nowrap; }
