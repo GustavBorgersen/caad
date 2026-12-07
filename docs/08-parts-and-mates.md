@@ -32,16 +32,16 @@ The workflow we want, without changing view:
 | Step | You do | CAAD writes | You see |
 | :-- | :-- | :-- | :-- |
 | 1 | Sketch and extrude a box | `with BuildPart() as box:` … | The box; it is fixed |
-| 2 | *New part* on the box's top face: sketch, extrude | `with BuildPart() as lid:` … then `m1 = fastened(box, lid)` | A second part in its own colour, attached to the box |
-| 3 | Select the box's rear edge and the lid's rear edge, <kbd>M</kbd>, choose *Revolute*, range 0–110° | `m1 = revolute(box, <edge>, lid, <edge>, angle=0, range=(0, 110))` (replaces the Fastened mate) | The lid stays where it is: the edges already coincide |
-| 4 | Drag the lid open | `angle=60` in `m1` | The lid swings about the hinge, live; written when you let go |
-| 5 | Sketch a knob on the open lid's top face | `with BuildPart() as knob:` … then `m2 = fastened(lid, knob)` | You sketch on the face where you see it |
-| 6 | Drag the lid closed | `angle=0` in `m1` | The knob rides along on the lid, unchanged |
+| 2 | *New part* on the box's top face: sketch, extrude | `with BuildPart() as lid:` … then `lid_fastened = fastened(box, lid)` | A second part in its own colour, attached to the box |
+| 3 | Select the box's rear edge and the lid's rear edge, <kbd>M</kbd>, choose *Revolute*, range 0–110°, name it `lid_hinge` | `lid_hinge = revolute(<box's edge>, <lid's edge>, range=(0, 110))` (replaces the Fastened mate) | The lid stays where it is: the edges already coincide |
+| 4 | Drag the lid open | `angle=60` in `lid_hinge` | The lid swings about the hinge, live; written when you let go |
+| 5 | Sketch a knob on the open lid's top face | `with BuildPart() as knob:` … then `knob_fastened = fastened(lid, knob)` | You sketch on the face where you see it |
+| 6 | Drag the lid closed | `angle=0` in `lid_hinge` | The knob rides along on the lid, unchanged |
 | 7 | Make the box taller | Its dimension changes | Lid and knob rebuild and land on the new top: their sketches reference the box's face, and the mates place them again |
 
 ### The code
 
-The mate lines (`revolute(…)`, `fastened(…)`, `place(…)`) are placeholders until the mate syntax has its own brainstorm (see Open).
+The mate syntax was agreed in step 7 (2026-12-04, *Mate syntax* below).
 
 ```python
 # designs/box.py
@@ -57,21 +57,21 @@ with BuildPart() as lid:
         Rectangle(40, 30)
     extrude(sk1.sketch, amount=3)
 
-m1 = revolute(box, box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[-1],
-              lid, lid.edges().filter_by(Axis.X).group_by(Axis.Z)[0].sort_by(Axis.Y)[-1],
-              angle=60, range=(0, 110))
+lid_hinge = revolute(box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[-1],
+                     lid.edges().filter_by(Axis.X).group_by(Axis.Z)[0].sort_by(Axis.Y)[-1],
+                     angle=60, range=(0, 110))
 
 with BuildPart() as knob:
     with BuildSketch(lid.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk2:
         Circle(4)
     extrude(sk2.sketch, amount=6)
 
-m2 = fastened(lid, knob)
+knob_fastened = fastened(lid, knob)
 ```
 
 - **Each part is a top-level `with BuildPart() as <name>:` block.** Its name is the part's name in the timeline, the parts list and exports.
 - **Adding to an earlier part later in the file** re-enters its block: `with box:` followed by the new features (verified). The timeline stays in file order, so the features of different parts can interleave, as in an Onshape part studio.
-- **A mate is one statement** (`mN = …`), so it is one timeline row (doc 05: one statement, one feature). build123d's own joints need three statements per mate (a joint on each part, then `connect_to`), and `connect_to` moves the part immediately. That would make later features see the moved part, which breaks rule 1. caad's helpers record the mate instead.
+- **A mate is one statement** (`lid_hinge = revolute(…)`), so it is one timeline row (doc 05: one statement, one feature). build123d's own joints need three statements per mate (a joint on each part, then `connect_to`), and `connect_to` moves the part immediately. That would make later features see the moved part, which breaks rule 1. caad's helpers record the mate instead.
 - **Selectors are evaluated on the parts as drawn.** `lid.faces().sort_by(Axis.Z)[-1]` means the lid's top face as drawn, even while the lid is shown open. A face picked in the view maps to the same face of the part as drawn (placing is only a transform, so faces keep their identity).
 - **A free part that has been moved** gets one `place(part, Location(…))` row. Later drags patch that same row instead of adding new ones. Releasing a part is `place(box, fixed=False)`; fixing it somewhere else is `place(box, Location(…), fixed=True)`. The defaults (first part fixed, others free, both where drawn) need no code.
 
@@ -81,7 +81,7 @@ m2 = fastened(lid, knob)
 
 - **New parts are named when they are made.** *New part* in the Extrude or Revolve dialog has a name field, prefilled with the lowest free `partN`. Typing "Lid hinge" gives `lid_hinge`: names are Python names, so spaces become `_` and invalid characters are refused while you type.
 - **Rename** (<kbd>F2</kbd>, or the context menu on a part in the parts list, the Files tree or the view) renames the block and every reference to it in the design (selectors, mates, `with lid:`). It also renames the `from designs.box import lid` lines in the project's other designs. This is doc 09's rename, applied to parts.
-- **Names are unique within a design.** Two designs can both have a `lid`.
+- **Names are unique within a design**, part and mate names together. Two designs can both have a `lid`.
 - **The Files tree shows a design's parts under it**, so a part can be exported, inserted elsewhere or renamed from there.
 - **A part is listed once it has a feature that makes a solid** (decided 2026-12-03, after testing step 6): a new design's empty block (`pass`), or a block with only sketches or planes, is no part yet in the parts list, the Files tree or *Insert part*. A listed part rolled back to before its first solid stays in the parts list, greyed out with "no solid". **A delete that leaves a part with nothing**, or with only named sketches and planes that other parts use, removes the part: its blocks go, and each of those moves to just before its first use. Undo brings it all back. Anything else left in the part, its name used elsewhere, or being the design's only part keeps it (an empty part block holds `pass`). An emptied `with box:` goes instead of holding `pass`.
 
@@ -104,6 +104,43 @@ Enough for now. Planar and pin-in-slot can come later, when needed.
 - **Limits** are checked: a value outside its range is an error at the mate, like any feature error.
 - **One parent per part.** Mates form a tree with the fixed parts as roots, and a mate works whichever way round the two parts are written. A mate that would close a loop (a part reached by two paths, as in a four-bar linkage) is an error at that mate: "closes a loop; not supported yet". Loops need a real solver, which is a later item.
 
+### Mate syntax
+
+Agreed in step 7 (2026-12-04).
+
+```python
+lid_hinge = revolute(box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[-1],
+                     lid.edges().filter_by(Axis.X).group_by(Axis.Z)[0].sort_by(Axis.Y)[-1],
+                     angle=hinge_angle, range=(0, 110))
+knob_fastened = fastened(lid, knob)
+place(tray, Location((60, 0, 0), (0, 0, 90)))
+```
+
+- **A mate is a named top-level statement**, between or after the part blocks. It sits at the top level because it belongs to two parts, not to one part's block. It is a timeline row of its own (link icon, no part stripe) and the first kind of row outside a part block. The GUI writes a new mate at the rollback bar; when the bar is inside a part block, the block is split there (`with lid:` carries on after the mate), as a new part does.
+- **The name is the mate's name everywhere**: the timeline row (`lid_hinge · Revolute box ↔ lid · 60°`), the agent, and phase 3's motion (`lid_hinge.angle`). The mate dialog prefills `<part>_<mate type>` for the part that moves (`lid_revolute`), editable, a Python name as for parts. <kbd>F2</kbd> renames it and its references.
+- **Each mate argument is geometry, and the part comes from it.** `revolute(box.edges()…, lid.edges()…)`: the selector already names its part, so the part isn't written twice. The helper finds the part whose shape holds that edge or face (verified: `is_same` finds an edge among its own part's edges and not another part's, even for two copies of one inserted part in the same place). Geometry on no part, or both arguments on one part, is an error at the mate.
+- **What geometry gives** (each verified in the kernel):
+  - a straight edge: its line (`Axis(edge)`);
+  - a circular edge: an axis through its centre along its normal;
+  - a cylindrical face: its axis (`axis_of_rotation`);
+  - a flat face: a frame at its centre, normal out of the part (`Plane(face)`), the second part's frame facing against the first's.
+- **The first argument is the part the mate attaches to** (the box), the second the part that moves (the lid), as the dialog writes them. The tree still works either way round (*One parent per part*).
+- **Fastened takes the parts themselves**: `fastened(lid, knob)` keeps them as drawn relative to each other, so it needs no geometry. It is what drawing on a part writes (rule 2).
+- **Values are keyword arguments**, each any Python expression (a parameter, `params.py`); a default is left out of the code:
+
+  | Mate | Call |
+  | :-- | :-- |
+  | Fastened | `fastened(a, b)` |
+  | Revolute | `revolute(a, b, angle=0, range=None, flip=False)`: `angle` in degrees about the axis |
+  | Slider | `slider(a, b, position=0, range=None, flip=False)`: `position` in mm along the axis |
+  | Cylindrical | `cylindrical(a, b, angle=0, position=0, angle_range=None, position_range=None, flip=False)` |
+  | Ball | `ball(a, b, angles=(0, 0, 0), flip=False)`: degrees about the first frame's X, Y and Z |
+
+  `range=(min, max)` limits a value, and no range means no limit. `flip=True` reverses the second part's frame, for faces that mate the other way or an axis that runs the other way.
+- **Free parts and fixing**: a moved free part gets one top-level `place(lid, Location((x, y, z), (rx, ry, rz)))` row, which later drags patch. `place(box, fixed=False)` releases a part and `place(box, Location(…), fixed=True)` fixes it elsewhere. A `place` row has no name: there is at most one per part.
+- **Geometry is taken where the mate is written**: its selectors run at the mate's line, on the parts as drawn so far, like any feature's. Features added to a part after the mate don't move its frame.
+- **Outside CAAD** the file builds as plain Python. The helpers record each mate in the `caad` module, with the design (module) it was written in, and return it. `caad.assembly()` places the parts along the mate tree and gives the design as a labelled `Compound`, so `export_step(assembly(), "box.step")` gives what CAAD's assembly STEP does. In CAAD the kernel reads the same records after the run.
+
 ### Placing after the run
 
 The kernel runs the file as today. Every part is built as drawn and the caad helpers only record mates and placements. After the run, the kernel walks the mate tree from the roots: each part's placement is its parent's placement × A's frame × the motion (angle, position) × B's frame⁻¹.
@@ -121,7 +158,7 @@ The kernel runs the file as today. Every part is built as drawn and the caad hel
 ### The view and the panels
 
 - **Each part has its own colour**, from a small palette of tokens (doc 10). The selection and hover colours stay the same for all parts (goal 8).
-- **The Timeline tab** lists the parts above the features, as the Files tree does, also a single one (changed 2026-12-03: a list from two parts left a design's only part unseen in the Timeline tab): colour, name, visibility (an eye), and later a pin for fixed. Hovering a part's row marks the whole part in the view; <kbd>F2</kbd>, a double-click or its menu renames it. Each feature row has a stripe in its part's colour; mate rows have a link icon and read `m1 · Revolute box ↔ lid · 60°`.
+- **The Timeline tab** lists the parts above the features, as the Files tree does, also a single one (changed 2026-12-03: a list from two parts left a design's only part unseen in the Timeline tab): colour, name, visibility (an eye), and later a pin for fixed. Hovering a part's row marks the whole part in the view; <kbd>F2</kbd>, a double-click or its menu renames it. Each feature row has a stripe in its part's colour; mate rows have a link icon and read `lid_hinge · Revolute box ↔ lid · 60°`.
 - **Hiding a part** is view state, not code: hidden parts aren't drawn or picked, and stay hidden for that file while the page is open.
 - **Sketching on a moved part:** the sketch editor shows the sketch where the part is now, while the sketch itself is stored relative to the part as drawn. Sketches, planes and previews are drawn with their part's placement.
 - **New part, or add to a part.** *Extrude* (and *Revolve*) get a *Part* field: *New part*, or one of the file's parts. Along with *Add* / *Remove* / *Intersect*, this answers the roadmap's "new part or add to part":
@@ -229,6 +266,7 @@ In the page's kernel (build123d 0.13 in Node, as the tests boot it):
 | **Part names** | The block's name, the only name; asked for when a part is made; <kbd>F2</kbd> renames it everywhere, also in designs that import it |
 | **Export** | Right-click a part: that part, as drawn. Right-click a design: everything, STEP as one assembly, STL one per part |
 | **Import** | One *Insert part* command for parts of other designs (linked) and STEP files (copied into `imports/`); an imported part is a part like any other, used as is or built on |
+| **Mate syntax** | A named top-level statement whose arguments are geometry, the part taken from each selector: `lid_hinge = revolute(<box's edge>, <lid's edge>, angle=60, range=(0, 110))`; `fastened(lid, knob)` takes parts; values are keyword arguments; `place(part, Location(…))` for free parts (step 7, 2026-12-04) |
 | **Our own placement maths** | caad computes placements itself rather than calling `connect_to`: it must record instead of moving, and the view needs the same formula for dragging |
 | **How it ships** | Small steps, each a complete pull request into `main`, with the agent's side in each step (*Build order*) |
 | **Print orientation** | Not in the design: parts are drawn as used, and the print file says which face goes down (doc 11) |
@@ -237,7 +275,6 @@ In the page's kernel (build123d 0.13 in Node, as the tests boot it):
 
 | Question | Options |
 | :-- | :-- |
-| **Mate syntax** | Its own brainstorm (step 7) before the mates: how a mate reads in the code, how it names the geometry on each part, and how its values look. The `revolute(box, <edge>, lid, <edge>, …)` lines in this doc are placeholders |
 | **Interference, exploded views, motion** | Phase 3 items; the mate tree and placements are what they need |
 
 ## Build order
@@ -255,7 +292,7 @@ In the page's kernel (build123d 0.13 in Node, as the tests boot it):
 | **4** (done) | **The designs folder and new examples** | `parts/` → `designs/` (`project.ts`, `files.ts`, doc 07, CLAUDE.md, the guide, the tests); the Files tree shows each design's parts under it, also a single one, in their colours (a click opens the design, hover marks the part in the view, <kbd>F2</kbd> renames it); *New design*; the *Assemblies* group and `assemblies/` go. The bundled examples in `designs/`: the single-part bracket, plate and pump body, and `snap_box.py`, the box with its snap-fit lid as one design, drawn closed, sizes in `params.py`. Agent: `list_parts` names each design's parts, `load_part(path, part)` loads one part of a design. Breaking, as decided: nothing is migrated | Projects use `designs/`; the examples show several parts |
 | **5** (done) | **Export per part and per design** | Right-click a part (the parts list, the Files tree, a face or edge in the view: its part's section, with Rename and Hide too): that part as drawn, into `exports/<design>/`. Right-click a design or the top bar's *Export*: STEP as one assembly with labelled parts (`exports/<design>.step`), STL one file per part (`exports/<design>/<part>.stl`); no downloads, the message says where. Agent: `export_part` takes a part name | The export rules above work |
 | **6** (done) | **Import** (08b) | *Insert part* (<kbd>I</kbd>, the Files tree's *Insert into …*), *Import STEP file…* into `imports/` alone; parts listed once they have a solid, the parts list from one part: parts of other designs (linked, aliased on a name clash, loops greyed out) and STEP files copied into `imports/`; assembly STEP as one part or one per body (`caad.step_body`); new blocks `<part>N` at the rollback bar; deleting an import drops its import line, renaming a part follows into importing designs. Agent: the guide's *Importing parts and STEP files*, `list_parts` lists imports | Parts from elsewhere can be inserted and built on |
-| **7** | **Mate syntax** (design) | The brainstorm *Open* asks for, written into this doc: how a mate reads, how it names the geometry on each part, its values | The syntax is agreed |
+| **7** (done) | **Mate syntax** (design) | The brainstorm *Open* asked for, written into this doc (*Mate syntax*): how a mate reads, how it names the geometry on each part, its values | The syntax is agreed |
 | **8+** | **Mates** (08c), then **dragging** (08d) | Each likely two or three steps: caad's helpers with placing after the run (kernel, view) → the mate dialog (<kbd>M</kbd>) and the Fastened mate written when drawing on a part → dragging within the free directions, fix and release | Parts move as the walk-through describes |
 
 *Drawing for the agent* (the roadmap's pen mode) is independent of these and can go in between.
