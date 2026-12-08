@@ -101,6 +101,19 @@ def _mate_call(stmt):
     return None
 
 
+def _on_part(stmt, parts, plane_on):
+    """The part a sketch or plane statement is on (docs/08): the one part whose face its plane names, also through an
+    earlier plane feature (`plane_on`: their parts). None for XY, XZ and YZ, or when it names several parts."""
+    if isinstance(stmt, ast.With):
+        call = stmt.items[0].context_expr
+        exprs = call.args if isinstance(call, ast.Call) else []
+    else:
+        exprs = [stmt.value] if isinstance(stmt, ast.Assign) else []
+    names = {n.id for e in exprs for n in ast.walk(e) if isinstance(n, ast.Name)}
+    on = {n for n in names if n in parts} | {plane_on[n] for n in names if plane_on.get(n)}
+    return on.pop() if len(on) == 1 else None
+
+
 def _part_of(src, line):
     """The name of the part whose block holds `line`, or the first part's."""
     for block, name, _ in _part_blocks(ast.parse(src)):
@@ -150,6 +163,7 @@ def analyze(src, filename="part.py"):
     parts = [{"name": name, "line": block.lineno} for block, name, new in blocks if new]
     feats, names, pendings, planes, solid = [], set(), {}, set(), set()
     part_names = [p["name"] for p in parts]
+    plane_on = {}  # plane features made from a part's face: that part
     for i, (s, block, part) in enumerate(_feature_nodes(tree)):
         pending = pendings.setdefault(part, [])  # pending sketches belong to their part's builder
         f = {"index": i, "line": s.lineno, "end": s.end_lineno, "label": _label(s, src), "kind": _kind(s),
@@ -176,6 +190,10 @@ def analyze(src, filename="part.py"):
             names.add(f["name"])
             if f["kind"] == "plane":
                 planes.add(f["name"])
+        if f["kind"] in ("sketch", "plane"):
+            f["on"] = _on_part(s, part_names, plane_on)
+            if f["kind"] == "plane" and f["name"]:
+                plane_on[f["name"]] = f["on"]
         if not isinstance(s, ast.Pass) and block is not None and f["kind"] not in ("sketch", "plane"):
             solid.add(part)
         feats.append(f)
@@ -220,10 +238,33 @@ def _num(expr):
         return expr
 
 
+def _onto_calls(node):
+    """The outermost `onto(part, objects, on=…, at=…)` calls in a node."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "onto" and len(node.args) == 2:
+        return [node]
+    return [c for n in ast.iter_child_nodes(node) for c in _onto_calls(n)]
+
+
+def _replaced(src, edits):
+    """Source with nodes replaced: [(node, text)], none inside another."""
+    t = _Text(src)
+    for node, text in sorted(edits, key=lambda e: -t.start(e[0])):
+        src = src[:t.start(node)] + text + src[t.end(node):]
+    return src
+
+
+def _plain_expr(expr):
+    """An argument's code without onto(): `sk3.sketch` for `onto(lid, sk3.sketch, on=box, at={lid_hinge: 60})`."""
+    if not expr or "onto(" not in expr or not _parses(f"f({expr})"):
+        return expr
+    code = f"f({expr})"
+    return _replaced(code, [(c, ast.get_source_segment(code, c.args[1])) for c in _onto_calls(ast.parse(code))])[2:-1]
+
+
 def _sketch_name(expr):
     """The sketch a sketch field's expression uses: sk1 for sk1.sketch or regions(sk1, ...), else None."""
     try:
-        node = ast.parse(expr or "", mode="eval").body
+        node = ast.parse(_plain_expr(expr) or "", mode="eval").body
     except SyntaxError:
         return None
     if isinstance(node, ast.Attribute) and node.attr == "sketch" and isinstance(node.value, ast.Name):
@@ -477,12 +518,12 @@ def _feature_info(stmt, src, planes=()):
     ftype = FEATURE_TYPES.get("hole" if hole else call.func.id)
     if not ftype:
         return {"tier": "call"}
-    exprs = {n: ast.get_source_segment(src, v[0]) for n, v in args.items()}
+    exprs = {n: _plain_expr(ast.get_source_segment(src, v[0])) for n, v in args.items()}
     info = {"tier": "type", "label": lambda pending: ftype["label"](exprs, pending)}
     if hole:
         exprs["kind"] = call.func.id
         t = _Text(src)
-        exprs["at"] = src[t.start(hole[0].args[0]):t.end(hole[0].args[-1])]
+        exprs["at"] = _plain_expr(src[t.start(hole[0].args[0]):t.end(hole[0].args[-1])])
         info["kind"] = "hole"
     if "sketch_arg" in ftype and _is_none(args.get(ftype["sketch_arg"], (None,))[0]):
         info["uses_pending"] = True
@@ -682,7 +723,7 @@ def _ensure_caad_imports(src):
         elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
             bound.add(n.id)
     called = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-    for name in ("axis", "flip", "points", "regions") + _MATES + ("place",):
+    for name in ("axis", "flip", "onto", "points", "regions") + _MATES + ("place",):
         if name in called and name not in bound:
             src = _ensure_import(src, "caad", name)
     return src
@@ -760,7 +801,7 @@ def _evaluate(expr, env):
         import caad
         # caad's helpers, which writing the feature imports when it uses them (_ensure_caad_imports): a new
         # extrude of selected regions shows its value before the file imports regions()
-        env = {**{k: getattr(caad, k) for k in ("axis", "flip", "points", "regions")}, **env}
+        env = {**{k: getattr(caad, k) for k in ("axis", "flip", "onto", "points", "regions")}, **env}
         return {"value": _describe_value(eval(expr, env)), "error": None}
     except Exception as e:  # noqa: BLE001 - shown in the dialog
         return {"value": None, "error": f"{type(e).__name__}: {e}"}
@@ -769,6 +810,7 @@ def _evaluate(expr, env):
 def read_feature(src, index):
     """A feature with its parameters as expressions, and their values in the latest run (the page
     rolls back to just before the feature first, so values are what the feature sees)."""
+    src = _plain(src, index)[0]  # an extrude of another part's sketch shows as of that sketch
     stmt = _feature_stmt(src, index)
     feats = analyze(src)["features"]
     feat = feats[index]
@@ -901,11 +943,15 @@ def _hole_points(loc):
         return None
     call = loc.args[0].value
     if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "points"
-            and len(call.args) == 1 and isinstance(call.args[0], ast.Name)):
+            and len(call.args) == 1):
+        return None
+    sketch = call.args[0]
+    sketch = sketch.args[1] if _onto_calls(sketch) == [sketch] else sketch  # points(onto(lid, sk1, …))
+    if not isinstance(sketch, ast.Name):
         return None
     kw = {k.arg: k.value for k in call.keywords}
     reverse = kw.get("reverse")
-    return {"sketch": call.args[0].id, "reverse": isinstance(reverse, ast.Constant) and reverse.value is True,
+    return {"sketch": sketch.id, "reverse": isinstance(reverse, ast.Constant) and reverse.value is True,
             "far": ast.unparse(kw["far"]) if "far" in kw else None}
 
 
@@ -1046,7 +1092,8 @@ def patch_feature(src, index, kind, changes):
         raise ValueError("The file changed: this feature isn't there any more. Close the dialog and try again.")
     if kind in ("mate", "place"):
         return _patch_mate(src, index, kind, changes, before)
-    out = src
+    out, brought = _plain(src, index)
+    pair = _pair_of(out, index) if brought else None
     changes = {k: v if isinstance(v, str) else None for k, v in dict(changes).items()}  # JS null arrives as JsNull
     mirror = {k: changes.pop(k) for k in ("of", "into") if k in changes} if kind == "mirror" else None
     if mirror is not None and (mirror or changes.get("new_part") is not None):
@@ -1067,6 +1114,8 @@ def patch_feature(src, index, kind, changes):
     elif part == NEW_PART:
         raise ValueError("Name the new part.")
     try:
+        if brought and _pair_of(out, index) == pair:  # still between the same parts: the remembered mates stay
+            out = _bring(out, index, *brought)
         out = _ensure_caad_imports(out)
         after = analyze(out)["features"]
     except SyntaxError as e:
@@ -1076,6 +1125,194 @@ def patch_feature(src, index, kind, changes):
     if new_part is not None and part in (None, NEW_PART) and kind in ("extrude", "revolve"):  # drawn on a part: attached to it
         out = _fasten_new_part(out, index, new_part.strip())
     return out
+
+
+# A sketch of one part extruded, revolved or drilled into another (docs/08, Sketches on parts that move): the code
+# brings it there with onto(), which remembers where the mates were. Dialogs and edits work on the plain feature.
+_ONTO_KINDS = ("extrude", "revolve", "hole")
+
+
+def _plain(src, index):
+    """(source with feature `index` without its onto() calls, (on, at) as code of the first one or None)."""
+    if analyze(src)["features"][index]["kind"] not in _ONTO_KINDS:
+        return src, None
+    calls = _onto_calls(_feature_stmt(src, index))
+    if not calls:
+        return src, None
+    kw = {k.arg: ast.get_source_segment(src, k.value) for k in calls[0].keywords}
+    return _replaced(src, [(c, ast.get_source_segment(src, c.args[1])) for c in calls]), (kw.get("on"), kw.get("at"))
+
+
+def _pair_of(src, index):
+    """(the part that a plain feature's sketch or faces are on, its own part); "" for a sketch on XY, XZ or YZ, None
+    when the code doesn't tell."""
+    feats = analyze(src)["features"]
+    part, stmt = feats[index]["part"], _feature_stmt(src, index)
+    hole, found = _hole_parts(stmt), _call_of(stmt)
+    at = _hole_points(hole[0]) if hole else None
+    arg = found[2].get(FEATURE_TYPES[found[0].func.id]["sketch_arg"]) if found and not hole else None
+    expr = ast.get_source_segment(src, arg[0]) if arg else None
+    sketch = at["sketch"] if at else _sketch_name(expr) if expr else None
+    if sketch:
+        return next((g["on"] or "" for g in feats[:index] if g["kind"] == "sketch" and g["name"] == sketch), None), part
+    try:
+        return (_part_of_expr(src, expr, None) if expr else None), part
+    except ValueError:  # faces of several parts
+        return None, part
+
+
+def _bring(src, index, on, at):
+    """Source with plain feature `index`'s sketch or faces brought to its part by onto(); with them what goes along:
+    an extrude's direction from its sketch, a revolve's axis (unless it is the part's own)."""
+    part, stmt = analyze(src)["features"][index]["part"], _feature_stmt(src, index)
+    call = lambda x: f"onto({part}, {x}, on={on}" + (f", at={at}" if at else "") + ")"  # noqa: E731
+    seg = lambda n: ast.get_source_segment(src, n)  # noqa: E731
+    hole = _hole_parts(stmt)
+    if hole:
+        sketch = hole[0].args[0].value.args[0]
+        return _replaced(src, [(sketch, call(seg(sketch)))])
+    found, _, args = _call_of(stmt)
+    if found.func.id == "revolve" and "axis" not in args:
+        return _bring(_patch_raw(src, index, "axis", "Axis.Z"), index, on, at)
+    thing = args[FEATURE_TYPES[found.func.id]["sketch_arg"]][0]
+    edits = [(thing, call(seg(thing)))]
+    if "dir" in args:
+        edits += [(n, call(seg(n))) for n in ast.walk(args["dir"][0]) if isinstance(n, ast.expr) and seg(n) == seg(thing)]
+    if "axis" in args and part not in {n.id for n in ast.walk(args["axis"][0]) if isinstance(n, ast.Name)}:
+        edits.append((args["axis"][0], call(seg(args["axis"][0]))))
+    return _replaced(src, edits)
+
+
+def _patch_raw(src, index, name, expr):
+    """Source with a keyword added at the end of a call feature, also when it is the default."""
+    call = _call_of(_feature_stmt(src, index))[0]
+    last = max([*call.args, *call.keywords], key=lambda n: (n.end_lineno, n.end_col_offset))
+    end = _Text(src).end(last)
+    return src[:end] + f", {name}={expr}" + src[end:]
+
+
+def _is_still(loc):
+    return all(abs(v - (i % 5 == 0)) < 1e-6 for i, v in enumerate(_matrix(loc)))
+
+
+def _remember(ns, source, part):
+    """What onto() needs to bring something on part `source` ("": a sketch on XY, XZ or YZ) to `part` as they are in
+    `ns` (see _posed): (on, at) as code, or None when the parts are as drawn relative to each other."""
+    import caad
+    solved = caad.solve_mates(ns)
+    pos, by = solved["placements"], solved["by"]
+    if part not in pos or source and source not in pos:
+        return None
+    if not source:  # in space: as if on the fixed part that `part` is attached to
+        source = part
+        while source in by:
+            source = by[source][1]
+        if not _is_still(pos[source]):
+            raise ValueError(f"{source} has been moved with place(), and the sketch is on no part: draw it on a face instead.")
+    if _is_still(pos[source].inverse() * pos[part]):
+        return None
+    way = caad._path(ns["__caad_mates__"]["mates"], source, part)
+    if way is None:
+        raise ValueError(f"{part} and {source} have moved and no mates join them: mate them first (M).")
+    at = []
+    for m, _ in way:
+        if m.kind != "fastened":
+            if not m._name:
+                raise ValueError(f"Give the mate {m!r} a name in the code first: <name> = {m.kind}(...).")
+            at.append(f"{m._name}: " + (f"({_fmt6(m.x)}, {_fmt6(m.y)})" if m.kind == "planar" else _fmt6(m.value)))
+    return source, "{" + ", ".join(at) + "}" if at else None
+
+
+def _fmt6(v):
+    return f"{round(v, 6) + 0.0:.6f}".rstrip("0").rstrip(".")
+
+
+def _posed(ns, pose):
+    """`ns` with copies of its mates that know their `_name`, at the values in `pose` {name: value}."""
+    import caad
+    import copy
+    rec = ns.get("__caad_mates__") or {"mates": [], "places": {}}
+    names, mates = {id(v): k for k, v in ns.items() if isinstance(v, caad.Mate)}, []
+    for m in rec["mates"]:
+        name = names.get(id(m))
+        m = caad._at_value(m, pose[name]) if name in pose else copy.copy(m)
+        m._name = name
+        mates.append(m)
+    return {**ns, "__caad_mates__": {**rec, "mates": mates}}
+
+
+def _pose(ns, src, index):
+    """Where the mates were when feature `index` was made, as its onto() remembers: {name: value}. A sketch: as its own
+    c.project(onto(…)) or the first feature that brings it to another part does. Editing it shows the parts so."""
+    feats = analyze(src)["features"]
+    if not isinstance(index, int) or not 0 <= index < len(feats):
+        return {}
+    nodes = [s for s, _, _ in _feature_nodes(ast.parse(src))]
+    look = [index]
+    if feats[index]["kind"] == "sketch" and feats[index]["name"]:
+        look += [g["index"] for g in feats[index + 1:] if feats[index]["name"] in g["refs"] and g["kind"] in _ONTO_KINDS]
+    for i in look:
+        out = {}
+        for c in _onto_calls(nodes[i]):
+            at = next((k.value for k in c.keywords if k.arg == "at"), None)
+            for k, v in zip(at.keys, at.values) if isinstance(at, ast.Dict) else ():
+                try:
+                    if isinstance(k, ast.Name) and k.id in ns:
+                        out.setdefault(k.id, eval(compile(ast.Expression(v), "<at>", "eval"), dict(ns)))  # noqa: S307 - the user's own code
+                except Exception:  # noqa: BLE001 - only for showing
+                    pass
+        if out or _onto_calls(nodes[i]):
+            return out
+    return {}
+
+
+def _before(src, index, filename):
+    """The names as they are before feature `index`: the latest run's when it ran the same code up to there."""
+    tree = _truncate(src, filename, index - 1)
+    cur = globals().get("_current") or {}
+    if cur.get("ran") and cur["ran"][1] in (index - 1, index) and ast.dump(_truncate(cur["ran"][0], filename, index - 1)) == ast.dump(tree):
+        return cur["ns"]
+    ns = {"__name__": "__caad__", "__file__": filename}
+    with _InProject():
+        exec(compile(tree, filename, "exec"), ns)
+    return ns
+
+
+def place_onto(src, index, was=None, filename="part.py"):
+    """After feature `index` was made or changed (`was`: the source before the change): when its sketch is on another
+    part, that has moved relative to its own, it is brought there with onto(), so that the material is where you see
+    the sketch. Nothing changes for a feature between the same parts as before, nor for a new part's first feature."""
+    feats = analyze(src)["features"]
+    f = feats[index]
+    if f["kind"] not in _ONTO_KINDS or f["tier"] != "type" or _onto_calls(_feature_stmt(src, index)):
+        return src
+    pair = _pair_of(src, index)
+    source, part = pair
+    if source is None or source == part or not any(g["part"] == part and g["kind"] not in ("sketch", "plane", "mate", "place") for g in feats[:index]):
+        return src
+    if isinstance(was, str):
+        old = analyze(was)["features"]
+        if index < len(old) and old[index]["kind"] == f["kind"] and _pair_of(_plain(was, index)[0], index) == pair:
+            return src
+    try:
+        ns = _posed(_before(src, index, filename), {})
+    except Exception:  # noqa: BLE001 - the build shows the error
+        return src
+    brought = _remember(ns, source, part)
+    return _ensure_caad_imports(_bring(src, index, *brought)) if brought else src
+
+
+def onto_expr(expr, part, on):
+    """An edge of `part` for c.project in a sketch on part `on` (None: on XY, XZ or YZ), where the view shows it."""
+    cur = globals().get("_current") or {}
+    if not part or part == on or not cur.get("ns"):
+        return expr
+    ns = _posed(cur["ns"], cur.get("pose") or {})
+    if on:
+        brought = _remember(ns, part, on)
+        return f"onto({on}, {expr}, on={part}" + (f", at={brought[1]}" if brought[1] else "") + ")" if brought else expr
+    brought = _remember(ns, "", part)  # the sketch is as if on the fixed part
+    return f"onto({brought[0]}, {expr}, on={part}" + (f", at={brought[1]}" if brought[1] else "") + ")" if brought else expr
 
 
 _PART_KINDS = ("extrude", "revolve", "mirror", "hole", "fillet", "chamfer")  # features that can change part
@@ -1352,6 +1589,13 @@ def insert_feature(src, after, kind, params):
     after = after if isinstance(after, int) else None  # JS null arrives as JsNull
     part = params.pop("part", None)
     part = part.strip() if isinstance(part, str) and part.strip() else None
+    if not part and kind in ("extrude", "revolve"):  # the part its sketch is on, or whose faces it extrudes
+        expr = params.get(FEATURE_TYPES[kind]["sketch_arg"])
+        sketch = _sketch_name(expr) if isinstance(expr, str) else None
+        try:
+            part = _sketch_part(src, sketch) if sketch else _part_of_expr(src, expr, None) if isinstance(expr, str) else None
+        except ValueError:  # faces of several parts
+            part = None
     if not part and kind in ("fillet", "chamfer", "mirror"):  # the part of its edges, or of the face it mirrors about
         expr = params.get("objects" if kind != "mirror" else "about")
         part = _part_of_expr(src, expr, None) if isinstance(expr, str) else None
@@ -1393,16 +1637,19 @@ def insert_feature(src, after, kind, params):
     placed = _place(src, after, lines)
     if part and kind in _PART_KINDS and part != analyze(placed["src"])["features"][placed["index"]]["part"]:
         placed["src"] = _change_part(placed["src"], placed["index"], part, False)
+    if kind in ("sketch", "plane"):  # into the part it is on (docs/08)
+        f = analyze(placed["src"])["features"][placed["index"]]
+        if f["on"] and f["on"] != f["part"]:
+            try:
+                placed["src"] = _move_to_part(placed["src"], placed["index"], placed["index"], f["on"], False)
+            except ValueError:  # it would empty a part's block: it stays where it was put
+                pass
     return {**placed, "name": name}
 
 
 def _sketch_part(src, sketch):
-    """The part a sketch is about: the part its plane is a face of (`BuildSketch(base.faces()…)`), else its block's."""
-    for stmt, _, part in _feature_nodes(ast.parse(src)):
-        if isinstance(stmt, ast.With) and isinstance(stmt.items[0].optional_vars, ast.Name) and stmt.items[0].optional_vars.id == sketch:
-            on = stmt.items[0].context_expr.args[:1]
-            return (_part_of_expr(src, ast.get_source_segment(src, on[0]), part) if on else None) or part
-    return None
+    """The part a sketch is about: the part it is on (`BuildSketch(base.faces()…)`), else its block's."""
+    return next((f["on"] or f["part"] for f in analyze(src)["features"] if f["kind"] == "sketch" and f["name"] == sketch), None)
 
 
 def _place(src, after, lines):
@@ -1755,6 +2002,14 @@ def _patch_mate(src, index, kind, changes, before):
     if kind == "mate":
         old = _call_of(_feature_stmt(out, index))[0].func.id
         new = changes.pop("type", None) or old
+        was = _call_of(_feature_stmt(out, index))[2].get("reverse")
+        turned = "reverse" in changes and (changes["reverse"] or "False") != (ast.get_source_segment(out, was[0]) if was else "False")
+        name = before[index]["name"]
+        if name and (new != old or turned):  # an angle remembered by onto() would mean something else
+            users = [f["label"] for f, (s, _, _) in zip(before, _feature_nodes(ast.parse(out)))
+                     if any(isinstance(n, ast.Name) and n.id == name for c in _onto_calls(s) for k in c.keywords if k.arg == "at" for n in ast.walk(k.value))]
+            if users:
+                raise ValueError(f"{'; '.join(users)} remembers where {name} was, so its type and direction can't change. Delete that first, or add it again after.")
         if new not in _MATES:
             raise ValueError(f"Unknown mate type {new!r}.")
         for name in [n for n, v in changes.items() if v is None]:
@@ -1967,11 +2222,7 @@ def _fasten_new_part(src, index, part):
     sketch_arg = FEATURE_TYPES.get(found[0].func.id, {}).get("sketch_arg") if found else None
     arg = found[2].get(sketch_arg) if found and sketch_arg else None
     sketch = _sketch_name(ast.get_source_segment(src, arg[0])) if arg else None
-    on = None
-    for s, _, _ in nodes:
-        if sketch and isinstance(s, ast.With) and isinstance(s.items[0].optional_vars, ast.Name) and s.items[0].optional_vars.id == sketch:
-            plane = s.items[0].context_expr.args[:1]
-            on = _part_of_expr(src, ast.get_source_segment(src, plane[0]), None) if plane else None
+    on = next((f["on"] for f in analyze(src)["features"] if sketch and f["kind"] == "sketch" and f["name"] == sketch), None)
     if not on or on == part:
         return src
     last = max(i for i, (_, b, _) in enumerate(nodes) if b is block)
@@ -1986,7 +2237,28 @@ def _matrix(loc):
     return [t.Value(r, c) for r in (1, 2, 3) for c in (1, 2, 3, 4)] + [0.0, 0.0, 0.0, 1.0]
 
 
-def _assembly(ns, feats, parts):
+def _held(ns, src, feats, parts):
+    """`ns` with the later `fastened(a, b)` rows (two parts, as drawn) that didn't run yet, for parts already made that
+    nothing places (docs/08, Sketches on parts that move): a part drawn on the open lid is on it from its first
+    feature on, also in that feature's preview and when rolled back to before its Fastened row."""
+    from build123d import Location
+    import caad
+    rec = ns.get("__caad_mates__") or {"mates": [], "places": {}}
+    mates, names = list(rec["mates"]), [n for n, _ in parts]
+    nodes = _feature_nodes(ast.parse(src))
+    for f in feats:
+        if f["kind"] != "mate" or f["status"] not in ("rolled-back", "skipped") or f["mate"]["type"] != "fastened":
+            continue
+        call = nodes[f["index"]][0].value
+        args = [a.id if isinstance(a, ast.Name) else None for a in call.args] if isinstance(call, ast.Call) else []
+        if len(args) != 2 or not set(args) <= set(names) or args[0] == args[1] or args[1] == names[0]:
+            continue
+        if args[1] not in rec["places"] and not any(args[1] in (m.a, m.b) for m in mates):
+            mates.append(caad.Mate("fastened", *args, Location(), Location(), 0.0, None, None))
+    return {**ns, "__caad_mates__": {**rec, "mates": mates}}
+
+
+def _assembly(ns, src, feats, parts, pose):
     """Where the run's mates and place rows put its parts, for the view (docs/08): {placements: {part: matrix},
     mates: [{feature, kind, a, b, a_frame, b_frame, value, range; a planar one's x, y, y_sign, x_range, y_range}], by: {part: {mate, parent}}, fixed: [parts],
     places: {part: feature}}. The view drags with it: it computes placements itself, with the same formula."""
@@ -1994,6 +2266,7 @@ def _assembly(ns, feats, parts):
         return None
     try:
         import caad
+        ns = _posed(_held(ns, src, feats, parts), pose)
         solved = caad.solve_mates(ns)
     except Exception:  # noqa: BLE001 - placing never fails the run: the parts stay where drawn
         return None
@@ -2294,6 +2567,7 @@ def sketch_open(src, index, filename="part.py"):
     model = _sketch_model(src, index)
     model["plane"] = ast.get_source_segment(src, stmt.items[0].context_expr.args[0]) if stmt.items[0].context_expr.args else "Plane.XY"
     model["name"] = stmt.items[0].optional_vars.id if isinstance(stmt.items[0].optional_vars, ast.Name) else None
+    model["on"] = analyze(src)["features"][index]["on"]
     # the part's numeric parameters, offered when typing a dimension
     model["params"] = [{"name": n.targets[0].id, "value": ns[n.targets[0].id]} for n in ast.parse(src).body
                        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
@@ -2309,7 +2583,7 @@ def _sketch_run(src, index):
     filename = session["filename"]
     linecache.cache[filename] = (len(src), None, src.splitlines(True), filename)
     stmt, block, cname = _constrained_block(src, index)
-    env = dict(session["env"])
+    env = {"onto": caad.onto, **session["env"]}
     sk = caad.Constrained()
     sk._line = block.lineno
     env[cname] = sk
@@ -3006,7 +3280,9 @@ def sketch_action(src, index, actions):
             if kind == "project":
                 if len(args) != 1 or not isinstance(args[0], str):
                     raise ValueError("A project action takes one selector expression.")
-                ast.parse(args[0], mode="eval")
+                if _onto_calls(ast.parse(args[0], mode="eval")):  # an edge of a part that has moved
+                    src = _ensure_import(src, "caad", "onto")
+                    _, block, cname = _constrained_block(src, index)
                 parts = [args[0].strip()] + (["construction=False"] if a.get("construction") is False else [])
             elif kind in _OPERATIONS:
                 def expr(v):
@@ -3262,8 +3538,9 @@ def _error_line(exc, filename):
     return line
 
 
-def run(src, filename="part.py", upto=None):
-    """Run the part (up to feature `upto`), return timeline status, mesh and timing."""
+def run(src, filename="part.py", upto=None, editing=None):
+    """Run the part (up to feature `upto`), return timeline status, mesh and timing. `editing`: the feature being edited,
+    the parts are shown where they were when it was made (see _pose)."""
     t0 = time.perf_counter()
     try:
         info = analyze(src, filename)
@@ -3317,9 +3594,10 @@ def run(src, filename="part.py", upto=None):
             f["label"] = _mate_label(f["name"], ns[f["name"]])
     mesh = _tessellate_parts(parts) if parts else None
     t2 = time.perf_counter()
-    globals()["_current"] = {"ns": ns, "shape": shape, "part": info["part"], "parts": parts}
+    pose = _pose(ns, src, editing)
+    globals()["_current"] = {"ns": ns, "shape": shape, "part": info["part"], "parts": parts, "pose": pose, "ran": None if error else (src, last)}
     return {"ok": error is None, "timeline": info, "upto": last, "error": error, "mesh": mesh,
-            "assembly": _assembly(ns, feats, parts),
+            "assembly": _assembly(ns, src, feats, parts, pose),
             "sketches": _sketch_outlines(ns, feats, last), "planes": _plane_outlines(ns, feats, last, shape),
             "summary": _summary(shape) if mesh else None, **_all_params(src, ns),
             "times": {"build": round(t1 - t0, 3), "mesh": round(t2 - t1, 3)}}
@@ -3644,7 +3922,7 @@ def _plane_outlines(ns, feats, last, shape):
         for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
             v = pl.origin + pl.x_dir * (sx * half) + pl.y_dir * (sy * half)
             corners += [v.X, v.Y, v.Z]
-        out.append({"name": f["name"], "index": f["index"], "corners": corners})
+        out.append({"name": f["name"], "index": f["index"], "on": f["on"], "corners": corners})
     return out
 
 
@@ -3681,7 +3959,7 @@ def _sketch_outlines(ns, feats, last, tol=0.05, angular=0.2):
                     v = (pl * Location((p.x, p.y))).position
                     placed += [v.X, v.Y, v.Z]
         if edges or placed:
-            out.append({"name": name, "index": f["index"], "points": placed, "regions": regions,
+            out.append({"name": name, "index": f["index"], "on": f["on"], "points": placed, "regions": regions,
                         "edges": [{"points": _edge_points(e, tol, angular)} for e in edges]})
     return out
 

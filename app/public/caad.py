@@ -25,7 +25,7 @@ import math
 import sys
 import warnings
 
-__all__ = ["Constrained", "assembly", "axis", "fastened", "flip", "place", "placements", "planar", "points",
+__all__ = ["Constrained", "assembly", "axis", "fastened", "flip", "onto", "place", "placements", "planar", "points",
            "regions", "revolute", "slider", "step_body"]
 
 TOLERANCE = 1e-3  # stored geometry is rounded to 0.001 mm
@@ -1035,6 +1035,93 @@ def place(part, location=None, fixed=None):
     if location is not None and not isinstance(location, Location):
         raise TypeError(f"place: the location is a Location((x, y, z), (rx, ry, rz)), not {location!r}.")
     rec["places"][name] = {"location": location, "fixed": fixed, "line": _caller()[0]}
+
+
+def _path(mates, start, end):
+    """The mates from part `start` to part `end`: [(mate, forward: from its a to its b)], or None when none join them."""
+    seen, todo = {start}, [(start, [])]
+    while todo:
+        p, way = todo.pop(0)
+        if p == end:
+            return way
+        for m in mates:
+            for x, y in ((m.a, m.b), (m.b, m.a)):
+                if x == p and y not in seen:
+                    seen.add(y)
+                    todo.append((y, way + [(m, x == m.a)]))
+    return None
+
+
+def _at_value(m, value):
+    """A copy of mate `m` at another value: an angle or position, (x, y) for a planar mate."""
+    import copy
+    m = copy.copy(m)
+    if m.kind == "planar":
+        m.x, m.y = _pair(value)
+    else:
+        m.value = float(value)
+    return m
+
+
+class _MovedSketch:
+    """A sketch's builder moved by a Location, as onto() gives it to points(), regions() and axis()."""
+
+    def __init__(self, sketch, loc):
+        self._of, self._loc = sketch, loc
+        self._caad_sketch = getattr(sketch, "_caad_sketch", None)
+        self.output_placements = [loc * pl for pl in sketch.output_placements]
+
+    @property
+    def sketch_local(self):  # only when asked for: a sketch with only points has none
+        return self._of.sketch_local
+
+    @property
+    def sketch(self):
+        return self._of.sketch.moved(self._loc)
+
+
+def _moved(obj, loc):
+    """A sketch (its builder, for points(), regions() and axis()), shape, location, plane or axis, or a list, moved by `loc`."""
+    from build123d import Axis, BuildSketch, Location, Plane, Shape, ShapeList
+    if isinstance(obj, BuildSketch):
+        return _MovedSketch(obj, loc)
+    if isinstance(obj, (list, tuple)):
+        moved = [_moved(x, loc) for x in obj]
+        return ShapeList(moved) if isinstance(obj, ShapeList) else moved
+    if isinstance(obj, Shape):
+        return obj.moved(loc)
+    if isinstance(obj, Location):
+        return loc * obj
+    if isinstance(obj, Plane):
+        return Plane(loc * obj.location)
+    if isinstance(obj, Axis):
+        a, b = ((loc * Location(p)).position for p in (obj.position, obj.position + obj.direction))
+        return Axis(a, b - a)
+    raise TypeError(f"onto() takes a sketch, faces, edges, locations, a plane or an axis, not {obj!r}.")
+
+
+def onto(part, objects, on, at=None):
+    """Geometry of one part where another part meets it (docs/08): `extrude(onto(lid, sk3.sketch, on=box,
+    at={lid_hinge: 60}), amount=5)` in the lid's block makes material where sk3, on the box, is when the hinge is at 60.
+    It is part of the lid from then on and moves with it: `at` has the value of every mate between the two parts that
+    can move ((x, y) for a planar mate), so moving the parts later never changes the lid's shape."""
+    g = _user_globals()
+    part, on = _part_name(g, part, "onto: the part"), _part_name(g, on, "onto: on")
+    at = dict(at or {})
+    way = _path(_records(g)["mates"], on, part)
+    if way is None:
+        raise ValueError(f"onto: no mates before this row join {on} and {part}.")
+    from build123d import Location
+    loc = Location()  # `part` in the coordinates of `on`
+    for m, forward in way:
+        if m in at:
+            m = _at_value(m, at[m])
+        elif m.kind != "fastened":
+            name = next((k for k, v in g.items() if v is m), None) or "<the mate's name>"
+            raise ValueError(f"onto: say where {m!r} was: at={{{name}: {(m.x, m.y) if m.kind == 'planar' else format(m.value, 'g')}}}.")
+        t = m.transform()
+        loc = loc * (t if forward else t.inverse())
+    return _moved(objects, loc.inverse())
 
 
 def solve_mates(g):

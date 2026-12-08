@@ -568,3 +568,134 @@ with BuildPart() as screw:
   await page.click("#feature-panel .primary");
   await page.waitForFunction(() => window.caad.editor.text.includes("screw_fastened = fastened(plate.edges()") && window.caad.state.result?.ok && !window.caad.state.result.preview && !window.caad.kernel.buildInflight, { timeout: 60_000 });
 });
+
+step("a sketch belongs to the part it is on (#64): Extrude defaults to it; a sketch on XY whose part has moved to New part", async () => {
+  const path = "caad-examples/designs/sketch_on.py";
+  const src = `from build123d import *
+from caad import revolute
+
+with BuildPart() as box:
+    Box(40, 30, 20)
+
+with BuildPart() as lid:
+    with Locations((0, 0, 11)):
+        Box(40, 30, 2)
+
+lid_hinge = revolute(box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[-1], lid.edges().filter_by(Axis.X).group_by(Axis.Z)[0].sort_by(Axis.Y)[-1], angle=60, reverse=True)
+`;
+  for (const [plane, block, part] of [["box.faces().sort_by(Axis.Y)[0]", "box", "box"], ["Plane.XY", "lid", "<new>"]]) {
+    const code = `${src}\nwith ${block}:\n    with BuildSketch(${plane}, mode=Mode.PRIVATE) as sk1:\n        Circle(4)\n`;
+    await page.evaluate(async ([p, s]) => { await window.caad.state.workspace.write(p, s); await window.caad.refresh(); await window.caad.openPart(p); }, [path, code]);
+    await page.waitForFunction((p, s) => window.caad.state.path === p && window.caad.editor.text === s && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, path, code);
+    await page.click('#commands [data-command="extrude"]');
+    await page.waitForSelector('#feature-panel:not([hidden]) [data-field="part"] select', { timeout: 30_000 });
+    const now = await page.$eval('#feature-panel [data-field="part"] select', (s) => s.value);
+    check(now === part, `a sketch on ${plane}: ${part}`, now);
+    if (part === "<new>") check(await page.$eval('#feature-panel [data-field="new_part"] input', (i) => i.value) === "part1", "with a name filled in");
+    await page.waitForFunction(() => window.caad.state.result?.preview && !window.caad.kernel.buildInflight, { timeout: 30_000 });
+    await app.shot(`parts-sketch-on-${block}.png`);
+    await page.click("#feature-panel .cancel");
+    await page.waitForFunction(() => !window.caad.state.result?.preview && !window.caad.kernel.buildInflight, { timeout: 30_000 });
+  }
+});
+
+step("sketching on a moved part (#64): the editor, the sketch, its regions, planes and a new part are where the lid is", async () => {
+  const path = "caad-examples/designs/sketch_on.py", top = "lid.faces().sort_by(Axis.Z)[-1]";
+  const src = await page.evaluate((p) => window.caad.state.workspace.read(p), path).then((s) => s.slice(0, s.indexOf("\nwith lid:")));
+  const open = async (code) => {
+    await page.evaluate(async ([p, s]) => { await window.caad.state.workspace.write(p, s); await window.caad.refresh(); await window.caad.openPart(p); }, [path, code]);
+    await page.waitForFunction((p, s) => window.caad.state.path === p && window.caad.editor.text === s && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, path, code);
+  };
+  // A point of the lid as drawn, where the lid is shown, on the screen.
+  const onLid = (at) => page.evaluate((v) => {
+    const { viewer, state } = window.caad, m = state.result.assembly.placements.lid;
+    const p = viewer.controls.target.clone().set(...[0, 4, 8].map((r) => m[r] * v[0] + m[r + 1] * v[1] + m[r + 2] * v[2] + m[r + 3]));
+    const s = viewer.toScreen(p), r = viewer.canvas.getBoundingClientRect();
+    return { x: r.left + s.x, y: r.top + s.y };
+  }, at);
+  await open(src);
+  // S on the open lid's top: the view looks straight at it where it is.
+  await page.evaluate(async (e) => { const i = (await window.caad.kernel.highlightIndices(e)).faces[0]; window.caad.viewer.selectPicks([{ kind: "face", index: i, type: "PLANE", point: [0, 0, 0] }]); window.caad.viewer.onSelect(window.caad.viewer.selection); }, top);
+  await page.waitForFunction(() => window.caad.state.selection.length > 0, { timeout: 30_000 });
+  await page.click('#commands [data-command="sketch"]');
+  await page.waitForFunction(() => window.caad.sketcher.active, { timeout: 60_000 });
+  const facing = await page.evaluate(() => {
+    const { viewer, state } = window.caad, m = state.result.assembly.placements.lid;
+    const d = viewer.camera.position.clone().sub(viewer.controls.target).normalize();
+    return d.x * m[2] + d.y * m[6] + d.z * m[10];
+  });
+  check(facing > 0.999, "the view faces the lid's top", facing);
+  // A rectangle drawn over the lid: the code is relative to the lid as drawn.
+  for (const at of [[-8, -5, 12], [8, 5, 12]]) { const p = await onLid(at); await page.mouse.move(p.x, p.y); await page.mouse.click(p.x, p.y); }
+  await page.waitForFunction(() => window.caad.sketcher.model.entities.length > 0, { timeout: 30_000 });
+  await app.shot("parts-sketch-moved-editor.png");
+  await page.evaluate(() => window.caad.sketcher.finish());
+  await page.waitForFunction(() => !window.caad.sketcher.active && window.caad.editor.text.includes("as sk1:") && window.caad.state.result?.ok && window.caad.state.result.sketches.length === 1 && !window.caad.kernel.buildInflight, { timeout: 60_000 });
+  const drawn = await page.evaluate(() => { const s = window.caad.state.result.sketches[0]; const pts = s.edges.flatMap((e) => [...e.points]); return { on: s.on, z: pts.filter((_, i) => i % 3 === 2), x: Math.max(...pts.filter((_, i) => i % 3 === 0)) }; });
+  check(drawn.on === "lid" && drawn.z.every((z) => Math.abs(z - 12) < 1e-4) && Math.abs(drawn.x - 8) < 1, "drawn on the lid, where clicked", drawn);
+  // Extrude: its regions to pick are on the open lid; into the lid, and as a new part, the material is there too.
+  await page.evaluate(() => { const v = window.caad.viewer; v.fit(v.data.bbox); });
+  await page.click('#commands [data-command="extrude"]');
+  await page.waitForSelector('#feature-panel:not([hidden]) [data-field="part"] select', { timeout: 30_000 });
+  check(await page.$eval('#feature-panel [data-field="part"] select', (s) => s.value) === "lid", "Extrude defaults to the lid");
+  await page.waitForFunction(() => window.caad.state.result?.preview && window.caad.regionPicker() && !window.caad.kernel.buildInflight, { timeout: 30_000 });
+  const off = await page.evaluate(() => { const g = window.caad.regionPicker().group, m = window.caad.state.result.assembly.placements.lid; g.updateMatrixWorld(true); const e = g.matrixWorld.clone().transpose().elements; return Math.max(...m.map((v, i) => Math.abs(v - e[i]))); });
+  check(off < 1e-6, "the regions are on the lid", off);
+  await app.shot("parts-sketch-moved-extrude.png");
+  await page.select('#feature-panel [data-field="part"] select', "<new>");
+  await page.waitForFunction(() => window.caad.state.result?.preview && window.caad.state.result.assembly?.placements.part1 && !window.caad.kernel.buildInflight, { timeout: 30_000 });
+  const same = () => page.evaluate(() => { const p = window.caad.state.result.assembly.placements; return p.part1.join() === p.lid.join() && p.lid.join() !== p.box.join(); });
+  check(await same(), "the new part's preview is on the open lid");
+  await app.shot("parts-sketch-moved-new.png");
+  await page.click("#feature-panel .primary");
+  await page.waitForFunction(() => window.caad.editor.text.includes("part1_fastened = fastened(lid, part1)") && window.caad.state.result?.ok && !window.caad.state.result.preview && !window.caad.kernel.buildInflight, { timeout: 60_000 });
+  check(await same(), "and so is the part");
+  // A plane made from its face, too.
+  await open(`${src}\nwith lid:\n    pl1 = Plane(${top}).offset(10)\n`);
+  check(await page.evaluate(() => window.caad.state.result.planes[0].on) === "lid", "the plane is on the lid");
+  await app.shot("parts-sketch-moved-plane.png");
+});
+
+step("a sketch on the box extruded into the open lid (#64): where it was drawn, part of the lid, and editing it shows the lid as it was", async () => {
+  const path = "caad-examples/designs/sketch_on.py";
+  const src = await page.evaluate((p) => window.caad.state.workspace.read(p), path).then((s) => s.slice(0, s.indexOf("\nwith lid:")));
+  const open = async (code) => {
+    await page.evaluate(async ([p, s]) => { await window.caad.state.workspace.write(p, s); await window.caad.refresh(); await window.caad.openPart(p); }, [path, code]);
+    await page.waitForFunction((p, s) => window.caad.state.path === p && window.caad.editor.text === s && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, path, code);
+  };
+  const angle = () => page.evaluate(() => window.caad.state.result.assembly.mates[0].value);
+  const settled = (preview) => page.waitForFunction((p) => !!window.caad.state.result?.preview === p && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, preview);
+  const text = () => page.evaluate(() => window.caad.editor.text);
+  await open(`${src}\nwith box:\n    with BuildSketch(box.faces().sort_by(Axis.Y)[0], mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n            circle1 = c.circle((0, 0), 4)\n`.replace("import revolute", "import revolute, Constrained"));
+  await page.evaluate(() => { const v = window.caad.viewer; v.fit(v.data.bbox); });
+  await page.click('#commands [data-command="extrude"]');
+  await page.waitForSelector('#feature-panel:not([hidden]) [data-field="part"] select', { timeout: 30_000 });
+  await settled(true);
+  await page.select('#feature-panel [data-field="part"] select', "lid");
+  await page.waitForFunction(() => window.caad.state.result?.preview && !window.caad.kernel.buildInflight && window.caad.state.result.mesh.parts.find((p) => p.name === "lid").faces[1] > 6, { timeout: 30_000 });
+  const front = () => page.evaluate(() => window.caad.viewer.data.bbox[1]); // the box's front face is at -15, the cylinder 10 long
+  check(Math.abs(await front() + 25) < 0.01, "the preview is on the box's face, where it was drawn", await front());
+  await app.shot("parts-onto-preview.png");
+  await page.click("#feature-panel .primary");
+  await page.waitForFunction(() => window.caad.editor.text.includes("extrude(onto(lid, sk1.sketch, on=box, at={lid_hinge: 60}), amount=10)"), { timeout: 60_000 });
+  await settled(false);
+  await open((await text()).replace("angle=60", "angle=120"));
+  await app.shot("parts-onto-moved.png");
+  check(await angle() === 120 && Math.abs(await front() + 25) > 5, "the lid at 120: it has swung along", await front());
+  const edit = async (kind) => {
+    const i = await page.evaluate((k) => window.caad.state.result.timeline.features.findLast((f) => f.kind === k).index, kind);
+    await (await page.$$("#timeline .feature"))[i].click({ count: 2 });
+  };
+  await edit("extrude");
+  await page.waitForSelector('#feature-panel:not([hidden]) [data-field="part"] select', { timeout: 30_000 });
+  await settled(true);
+  check(await angle() === 60 && Math.abs(await front() + 25) < 0.01, "editing it shows the lid at 60", await angle());
+  check(await page.$eval('#feature-panel [data-field="to_extrude"] select', (s) => s.selectedOptions[0].textContent) === "sk1", "its dialog shows the sketch");
+  await page.click("#feature-panel .cancel");
+  await page.waitForFunction(() => window.caad.state.result?.assembly?.mates[0].value === 120 && !window.caad.kernel.buildInflight, { timeout: 30_000 });
+  await edit("sketch");
+  await page.waitForFunction(() => window.caad.sketcher.active, { timeout: 60_000 });
+  check(await angle() === 60, "editing its sketch shows the lid at 60 too", await angle());
+  await page.evaluate(() => window.caad.sketcher.cancel());
+  await page.waitForFunction(() => !window.caad.sketcher.active && window.caad.state.result?.assembly?.mates[0].value === 120 && !window.caad.kernel.buildInflight, { timeout: 30_000 });
+});

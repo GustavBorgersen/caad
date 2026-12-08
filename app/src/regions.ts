@@ -13,7 +13,9 @@ export class RegionPicker implements PointerTool {
   private fills: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[] = [];
   private hovered = -1;
 
-  constructor(private viewer: Viewer, readonly regions: SketchRegion[], private toggle: (index: number) => void) {
+  /** `at`: where the part the sketch is on is shown (null: as drawn). */
+  constructor(private viewer: Viewer, readonly regions: SketchRegion[], private toggle: (index: number) => void, at: THREE.Matrix4 | null = null) {
+    if (at) this.group.applyMatrix4(at);
     const segs: number[] = [];
     regions.forEach((r, i) => {
       const fill = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(r.triangles, 3)),

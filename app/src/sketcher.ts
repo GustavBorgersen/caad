@@ -88,6 +88,7 @@ export class Sketcher implements PointerTool {
   private dimGroup = new THREE.Group(); // dimension and extension lines, arrows: rebuilt with the labels (sized in pixels)
   private plane!: SketchPlane;
   private label = "";
+  private on: string | null = null; // the part the sketch is on
   private session!: SketchSession;
   /** The sketch's own undo and redo (docs/09): the sessions before each change, and the change's name. */
   private undos: { session: SketchSession; label: string }[] = [];
@@ -206,6 +207,7 @@ export class Sketcher implements PointerTool {
     this.undos = [];
     this.redos = [];
     this.params = session.model.params ?? [];
+    this.on = session.model.on ?? null;
     this.editing = null;
     this.tool = session.model.entities.some((e) => this.drawn(e)) ? "select" : "rect";
     this.pending = [];
@@ -611,8 +613,11 @@ export class Sketcher implements PointerTool {
     catch (e) { this.host.status((e as Error).message); }
     finally { this.busy = false; }
     if (!expr) { this.host.status("No selector found for that edge."); return; }
+    let code: string; // an edge of a part that has moved relative to the sketch's: where you see it (docs/08)
+    try { code = await this.host.kernel.ontoExpr(expr, this.viewer.partOf(edge), this.on); }
+    catch (e) { this.host.status(`Can't use that edge: ${(e as Error).message.replace(/^\w+Error: /, "")}`); return; }
     const before = this.session;
-    await this.act([{ op: "add", kind: "project", args: [expr] }]);
+    await this.act([{ op: "add", kind: "project", args: [code] }]);
     const error = this.model.error;
     if (error && !before.model.error) { // e.g. a circle seen from the side: leave the sketch as it was
       this.session = before;

@@ -172,7 +172,7 @@ export function makeTools(app: App): Record<string, ToolHandler> {
       const f = feats[feature];
       if (!f) throw new Error(`There is no feature ${feature}; get_timeline lists them (0 = the first).`);
       if (f.tier === "code") throw new Error(`Feature ${feature} (${f.label}) is plain code, not a feature with arguments: use edit_part.`);
-      const src = await app.kernel.patchFeature(app.source(), feature, f.kind, changes);
+      const src = await app.kernel.placeOnto(await app.kernel.patchFeature(app.source(), feature, f.kind, changes), feature, app.source());
       const r = await app.applyCode(app.path()!, src);
       const g = r?.timeline?.features[feature] ?? f; // its lines now (changing its part moves it)
       const line = src.split("\n").slice(g.line - 1, g.end).join("\n");

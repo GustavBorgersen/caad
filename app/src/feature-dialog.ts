@@ -69,14 +69,16 @@ export class FeatureDialog {
     this.schedule(0);
   }
 
-  /** Open for a feature; `newSrc` when it's a new feature that exists only in that (unsaved) source. */
-  show(detail: FeatureDetail, newSrc?: string) {
+  /** Open for a feature; `newSrc` when it's a new feature that exists only in that (unsaved) source, `preset` fields
+   * to start with another choice than the code has. */
+  show(detail: FeatureDetail, newSrc?: string, preset: Record<string, string> = {}) {
     this.detail = detail;
     this.created = newSrc ? { src: newSrc, original: this.host.source() } : null;
     this.exprs = new Map(detail.fields!.map((f) => [f.name, f.expr ?? null]));
     this.added.clear();
     this.suggest.clear();
     this.touched.clear();
+    for (const [name, expr] of Object.entries(preset)) this.assign(name, expr);
     this.render();
     this.el.hidden = false;
     this.el.querySelector<HTMLInputElement>("input[type=text]")?.focus();
@@ -265,6 +267,8 @@ export class FeatureDialog {
   private async patched(d: FeatureDetail, changes: Record<string, string | null>) {
     // An edit patches the current source: if the file changed meanwhile, the kernel refuses unless the feature is still there.
     const src = await this.host.kernel.patchFeature(this.created?.src ?? this.host.source(), d.index, d.kind, changes);
+    if (["extrude", "revolve", "hole"].includes(d.kind)) // a sketch on another part that has moved: the material goes where it is shown
+      return { src: await this.host.kernel.placeOnto(src, d.index, this.created ? null : this.host.source()), index: d.index, removed: [] };
     return d.kind === "mate" ? this.host.kernel.replaceFastened(src, d.index) : { src, index: d.index, removed: [] };
   }
 

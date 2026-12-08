@@ -33,11 +33,11 @@ async function download(url: string): Promise<Response> {
 }
 
 type RunRequest =
-  | { id: number; type: "run"; src: string; filename: string; upto: number | null }
+  | { id: number; type: "run"; src: string; filename: string; upto: number | null; editing: number | null }
   | { id: number; type: "call"; fn: "select" | "resolve" | "snippet" | "api_help" | "highlight_indices" | "sketch_plane"
     | "read_feature" | "patch_feature" | "feature_values" | "insert_feature" | "delete_feature" | "sketch_open" | "sketch_action" | "sketch_convert" | "sketch_regions" | "set_project" | "export_part" | "patch_param"
     | "render_part" | "render_snippet" | "rename_part" | "import_choices" | "step_bodies" | "insert_import" | "rename_imports"
-    | "insert_mate" | "mate_reverse" | "replace_fastened" | "drop_unused_places" | "place_part"; args: unknown[] };
+    | "insert_mate" | "mate_reverse" | "replace_fastened" | "place_onto" | "onto_expr" | "drop_unused_places" | "place_part"; args: unknown[] };
 
 const t0 = performance.now();
 const seconds = () => ((performance.now() - t0) / 1000).toFixed(1);
@@ -45,7 +45,7 @@ const setStatus = (text: string) => postMessage({ type: "status", text });
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let py: any;
-let run: ((src: string, filename: string, upto?: number) => any) | null = null;
+let run: ((src: string, filename: string, upto?: number, editing?: number) => any) | null = null;
 const queue: RunRequest[] = [];
 
 async function boot() {
@@ -101,7 +101,7 @@ function handle(req: RunRequest) {
     postMessage({ type: "result", id: req.id, gen, result }, transfer);
     return;
   }
-  const r = run!(req.src, req.filename, req.upto ?? undefined); // undefined becomes None (null would be JsNull)
+  const r = run!(req.src, req.filename, req.upto ?? undefined, req.editing ?? undefined); // undefined becomes None (null would be JsNull)
   gen++;
   const result = r.toJs({ dict_converter: Object.fromEntries });
   r.destroy();
