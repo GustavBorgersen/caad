@@ -667,10 +667,16 @@ const featureDialog = new FeatureDialog($("feature-panel"), {
     $("status").insertAdjacentHTML("afterbegin", "<span>Previewing</span>");
     return r.error?.message ?? null;
   },
-  async apply(src) {
+  async apply(src, kind, removed) {
     endEditing();
-    state.upto = editReturn.ok;
-    if (state.path) await applyCode(state.path, src, editLabel);
+    const ok = editReturn.ok, path = state.path;
+    const upto = ok === null ? null : ok - removed.filter((i) => i <= ok).length;
+    // A part dragged into place before it was mated: its place() row does nothing any more (docs/08).
+    const tidy = kind === "mate" ? await kernel.dropUnusedPlaces(src).catch(() => null) : null;
+    const gone = tidy?.removed ?? [];
+    state.upto = upto === null ? null : upto - gone.filter((r) => r.index <= upto).length;
+    if (path) await applyCode(path, tidy?.src ?? src, editLabel);
+    if (gone.length) message(`${editLabel}; removed the place() row of ${gone.map((r) => r.part).join(", ")}: the mate says where it is now`, { action: "Undo", run: () => undo() });
   },
   cancel() {
     endEditing();
@@ -1274,7 +1280,7 @@ function closeSketch() {
 // --- Mates (docs/08): the M command, and dragging parts in the ways their mates leave free -------------------------
 
 /** A new mate at the rollback bar, in its dialog: between the two selected edges or faces (one on each part; two
- * axes, straight or round edges or cylinders, make it a Revolute, two flat faces a Planar, else Fastened), else the first and last parts. */
+ * circular edges make it a Fastened, other axes, straight edges or cylinders, a Revolute, two flat faces a Planar), else the first and last parts. */
 async function addMate() {
   if (featureDialog.open || sketcher.active || !state.path) return;
   const t = state.result?.timeline;
@@ -1294,7 +1300,8 @@ async function addMate() {
     }
     const axis = (x: Pick) => (x.kind === "edge" ? ["LINE", "CIRCLE"] : ["CYLINDER"]).includes(x.type);
     const flat = (x: Pick) => x.kind === "face" && x.type === "PLANE";
-    params = { type: axis(p) && axis(q) ? "revolute" : flat(p) && flat(q) ? "planar" : "fastened", a: sel[0], b: sel[1] };
+    const circle = (x: Pick) => x.kind === "edge" && x.type === "CIRCLE"; // a screw in its hole: centre on centre
+    params = { type: circle(p) && circle(q) ? "fastened" : axis(p) && axis(q) ? "revolute" : flat(p) && flat(q) ? "planar" : "fastened", a: sel[0], b: sel[1] };
     // a positive value moves the part away: the lid opens
     if (await kernel.mateReverse(params.type, params.a, params.b).catch(() => null)) params.reverse = "True";
   } else if (picks.length) {
@@ -1445,7 +1452,7 @@ register(...PART.map(([kind, label, key, title]): Command => ({
 })));
 register({
   id: "mate", label: "Mate", icon: "mate", key: "m", mode: "part", toolbar: "main",
-  title: "Join two parts: select an edge or face on each (two edges make a hinge, two flat faces slide on each other), else fastens the last part to the first",
+  title: "Join two parts: select an edge or face on each (two edges make a hinge, two circles a screw in its hole, two flat faces slide on each other), else fastens the last part to the first",
   enabled: hasPart, run: () => addMate(),
 });
 register({

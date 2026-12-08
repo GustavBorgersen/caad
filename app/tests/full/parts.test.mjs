@@ -385,7 +385,9 @@ with BuildPart() as lid:
     with BuildSketch(Plane.XY.offset(10)) as sk1:
         Rectangle(40, 30)
     extrude(sk1.sketch, amount=3)
-`;
+
+lid_fastened = fastened(box, lid)
+`.replace("import *\n", "import *\nfrom caad import fastened\n");
   const text = () => page.evaluate(() => window.caad.editor.text);
   await page.evaluate(async ([p, s]) => { await window.caad.state.workspace.write(p, s); await window.caad.refresh(); await window.caad.openPart(p); }, [path, src]);
   await page.waitForFunction((p) => window.caad.state.path === p && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, path);
@@ -413,11 +415,11 @@ with BuildPart() as lid:
   await page.mouse.move(inDialog.x, inDialog.y - 60, { steps: 5 });
   await page.mouse.up();
   const typed = await page.$eval('#feature-panel [data-field="angle"] input', (i) => +i.value);
-  check(typed > 0 && !(await text()).includes("revolute"), "the grip works in the dialog: it fills in the angle, nothing is written yet", typed);
+  check(typed > 0 && !(await text()).includes("revolute") && (await text()).includes("lid_fastened"), "the grip works in the dialog: it fills in the angle, nothing is written yet", typed);
   await page.$eval('#feature-panel [data-field="angle"] input', (i) => { i.value = ""; i.dispatchEvent(new Event("input")); });
   await page.click("#feature-panel .primary");
   await page.waitForFunction(() => window.caad.state.result?.timeline?.features?.length === 4 && !window.caad.state.result.preview && !window.caad.kernel.buildInflight, { timeout: 60_000 });
-  check((await text()).includes("lid_revolute = revolute(box.edges()") && (await text()).includes("from caad import revolute"), "the mate's row", await text());
+  check((await text()).includes("lid_revolute = revolute(box.edges()") && (await text()).includes("lid_revolute = revolute(") && !(await text()).includes("lid_fastened"), "the mate's row, in place of the Fastened one", await text());
   const row = await page.$eval('#timeline li.feature[data-index="3"]', (li) => li.textContent);
   check(/Revolute box ↔ lid/.test(row), "its timeline row", row);
   await page.evaluate(async () => { const f = (await window.caad.kernel.highlightIndices("lid.faces().sort_by(Axis.Z)[-1]")).faces[0]; window.caad.viewer.onSelect([{ kind: "face", index: f, type: "PLANE", point: [0, 0, 0] }]); });
@@ -502,7 +504,7 @@ with BuildPart() as block:
   check(/^Z -/.test(await drag(2, 0, 40)), "Z down");
   await page.waitForFunction(() => /place\(block, Location\(\(0, 0, -/.test(window.caad.editor.text) && !window.caad.kernel.buildInflight, { timeout: 30_000 });
 
-  await open(src + "\n");
+  await open(src.replace("import *\n", "import *\nfrom caad import place\n") + "\nplace(block, Location((0, 0, -3)))\n");
   const picks = [await face("base.faces().sort_by(Axis.Z)[-1]"), await face("block.faces().sort_by(Axis.Z)[0]")];
   await page.evaluate((p) => window.caad.viewer.selectPicks(p.map((index) => ({ kind: "face", index, type: "PLANE", point: [0, 0, 0] }))), picks);
   await page.click('#commands [data-command="mate"]');
@@ -518,6 +520,7 @@ with BuildPart() as block:
   await page.click("#feature-panel .primary");
   await page.waitForFunction(() => window.caad.editor.text.includes("x_range=(-20, 20)") && !window.caad.state.result.preview && !window.caad.kernel.buildInflight, { timeout: 60_000 });
   check((await text()).includes("block_planar = planar(base.faces()"), "the mate's row", await text());
+  check(!(await text()).includes("place(block") && /removed the place\(\) row of block/.test(await app.message()), "the block's place() row does nothing now: gone, and it says so", await app.message());
   const m = await page.evaluate(() => window.caad.state.result.assembly.placements.block);
   check(Math.abs(m[3] - x) < 1e-6 && Math.abs(m[7] - y) < 1e-6 && Math.abs(m[11] + 21) < 1e-6, "the block lies on the base, moved by x and y", m);
   await pickBlock();
@@ -530,4 +533,38 @@ block_slider = slider(base.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_b
   await pickBlock();
   check(/^\d+(\.\d+)? mm/.test(await drag(0, 60, 20, "parts-slider.png")), "a slider: one grip, in mm");
   await page.waitForFunction(() => /position=\d/.test(window.caad.editor.text) && !window.caad.kernel.buildInflight, { timeout: 30_000 });
+});
+
+step("mates: two circular edges make a Fastened that puts a screw in its hole; the angle and offset are in its dialog (#62)", async () => {
+  const path = "caad-examples/designs/screw.py";
+  const src = `from build123d import *
+
+with BuildPart() as plate:
+    Box(40, 30, 5)
+    with Locations((12, 8)):
+        Hole(2)
+
+with BuildPart() as screw:
+    with Locations((35, 0, 25)):
+        Cylinder(2, 10, align=(Align.CENTER, Align.CENTER, Align.MAX))
+        Cylinder(4, 3, align=(Align.CENTER, Align.CENTER, Align.MIN))
+`;
+  await page.evaluate(async ([p, s]) => { await window.caad.state.workspace.write(p, s); await window.caad.refresh(); await window.caad.openPart(p); }, [path, src]);
+  await page.waitForFunction((p) => window.caad.state.path === p && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, path);
+  await app.shot("parts-screw-before.png");
+  await page.evaluate(async () => {
+    const one = async (e) => (await window.caad.kernel.highlightIndices(e)).edges[0];
+    const a = await one("plate.edges().filter_by(GeomType.CIRCLE).group_by(Axis.Z)[-1][0]");
+    const b = await one("screw.edges().filter_by(GeomType.CIRCLE).filter_by(lambda e: e.radius == 2).sort_by(Axis.Z)[-1]");
+    window.caad.viewer.selectPicks([a, b].map((index) => ({ kind: "edge", index, type: "CIRCLE", point: [0, 0, 0] })));
+  });
+  await page.click('#commands [data-command="mate"]');
+  await page.waitForSelector('#feature-panel:not([hidden]) [data-field="offset"] input', { timeout: 30_000 });
+  check(await page.$eval('#feature-panel [data-field="type"] select', (s) => s.value) === "fastened" && !!(await page.$('#feature-panel [data-field="angle"]')), "two circles: a Fastened, with its fields");
+  await page.waitForFunction(() => window.caad.state.result?.preview && window.caad.state.result.assembly?.mates.length === 1, { timeout: 30_000 });
+  await app.shot("parts-screw.png");
+  const to = await page.evaluate(() => [3, 7, 11].map((i) => +window.caad.state.result.assembly.placements.screw[i].toFixed(6)).join());
+  check(to === "-23,8,-22.5", "the preview has the screw in its hole", to);
+  await page.click("#feature-panel .primary");
+  await page.waitForFunction(() => window.caad.editor.text.includes("screw_fastened = fastened(plate.edges()") && window.caad.state.result?.ok && !window.caad.state.result.preview && !window.caad.kernel.buildInflight, { timeout: 60_000 });
 });

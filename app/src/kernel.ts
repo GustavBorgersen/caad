@@ -370,6 +370,16 @@ export class Kernel {
     return (await this.call<{ value: boolean | null }>("mate_reverse", [type, a, b])).value ?? null;
   }
 
+  /** Source where the mate in row `index` has replaced a Fastened mate between the same parts; its row now, and the rows that went. */
+  replaceFastened(src: string, index: number): Promise<{ src: string; index: number; removed: number[] }> {
+    return this.call("replace_fastened", [src, index]);
+  }
+
+  /** Source without the place() rows that a drag wrote and that mates now make useless, and which went. */
+  dropUnusedPlaces(src: string): Promise<{ src: string; removed: { index: number; part: string }[] }> {
+    return this.call("drop_unused_places", [src]);
+  }
+
   /** Source with part `part` placed at `matrix` (16 numbers, row-major): its place() row patched or added. */
   async placePart(src: string, part: string, matrix: number[]): Promise<string> {
     return (await this.call<{ value: string }>("place_part", [src, part, matrix])).value;

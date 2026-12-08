@@ -1723,25 +1723,26 @@ def _read_mate(src, feat, stmt, out):
                          field("fixed", "Fixed", "choice", options=_choices((None, "Default"), ("True", "Fixed"), ("False", "Free")))]
         return out
     one, plane = {"type": ["revolute", "slider"]}, {"type": "planar"}
-    number = lambda name, label, when: {**field(name, label, "number"), "default": "0", "required": False, "show_if": when}  # noqa: E731
+    as_drawn = {"type": "fastened", "a": made}  # fastened(box, lid): nothing to set
+    number = lambda name, label, when: {**field(name, label, "number"), "default": "0", "required": False, "show_if": when, "hide_if": as_drawn}  # noqa: E731
     limits = lambda name, label, when: {**field(name, label, "expr", placeholder="(min, max); empty: no limit"), "show_if": when}  # noqa: E731
     out["fields"] = [
         {"name": "type", "label": "Type", "type": "choice", "pseudo": True, "required": True, "default": None,
          "expr": kind, "value": None, "error": None, "options": _MATE_TYPES},
         field("a", "Attach to", "choice", pick="any", options=options),
         field("b", "Moves", "choice", pick="any", options=options),
-        number("angle", "Angle (°)", {"type": "revolute"}),
+        number("angle", "Angle (°)", {"type": ["revolute", "fastened"]}),
         number("position", "Position (mm)", {"type": "slider"}),
         number("x", "X (mm)", plane),
         number("y", "Y (mm)", plane),
-        number("offset", "Offset between the faces (mm)", plane),
+        number("offset", "Offset, a gap (mm)", {"type": ["revolute", "planar", "fastened"]}),
         # suggested by the dialog (mate_reverse) while these fields change, until the user sets it
         {**field("reverse", "Reverse direction", "bool", auto=["type", "a", "b"],
                  note="Reverse: the value counts the other way; at 0 nothing moves."), "show_if": one},
         limits("range", "Range", one),
         limits("x_range", "X range", plane),
         limits("y_range", "Y range", plane),
-        {**field("flip", "Flip part over", "bool", note="Flip: the part that moves is turned over, end for end."), "hide_if": {"type": "fastened"}},
+        {**field("flip", "Flip part over", "bool", note="Flip: the part that moves is turned over, end for end."), "hide_if": as_drawn},
     ]
     return out
 
@@ -1817,8 +1818,8 @@ def _parts_named(src, expr, parts):
 
 def insert_mate(src, after, params):
     """Source with a new mate after feature `after` (None: at the end), at the top level (docs/08): {type, a, b, and
-    the values}. Named `<moving part>_<type>`. A Fastened mate between the same two parts goes: the new mate replaces
-    it (it would close a loop). Returns {src, index, name}."""
+    the values}. Named `<moving part>_<type>`. A Fastened mate between the same two parts stays until the dialog's
+    preview or OK (replace_fastened), as the dialog can still change the parts. Returns {src, index, name}."""
     params = {k: v.strip() for k, v in dict(params).items() if isinstance(v, str) and v.strip()}
     kind = params.pop("type", "fastened")
     if kind not in _MATES:
@@ -1845,14 +1846,24 @@ def insert_mate(src, after, params):
     late = [p["name"] for p in analyze(out)["parts"] if p["name"] in (pa, pb) and p["line"] > line]
     if late:
         raise ValueError(f"{late[0]} is made later in the file: roll forward past it to mate it.")
-    for f in reversed(analyze(out)["features"]):  # the Fastened mate it replaces
-        if f["kind"] == "mate" and f["index"] != index and f["mate"]["type"] == "fastened" and {f["mate"]["a"], f["mate"]["b"]} == {pa, pb}:
-            try:
-                out = delete_feature(out, f["index"])
-                index -= f["index"] < index
-            except ValueError:
-                pass
     return {"src": _ensure_caad_imports(out), "index": index, "name": name}
+
+
+def replace_fastened(src, index):
+    """The mate in row `index` replaces a Fastened mate between the same two parts, which would close a loop (docs/08):
+    {src, index: the mate's row now, removed: [the rows that went]}. A mate that other code uses stays."""
+    feats = analyze(src)["features"]
+    pair = lambda f: {f["mate"]["a"], f["mate"]["b"]}  # noqa: E731
+    out, removed = src, []
+    if feats[index]["kind"] == "mate" and None not in pair(feats[index]):
+        for f in reversed(feats):
+            if f["kind"] == "mate" and f["index"] != index and f["mate"]["type"] == "fastened" and pair(f) == pair(feats[index]):
+                try:
+                    out = delete_feature(out, f["index"])
+                    removed.append(f["index"])
+                except ValueError:
+                    pass
+    return {"src": out, "index": index - sum(i < index for i in removed), "removed": removed}
 
 
 def mate_reverse(kind, a, b):
@@ -1868,7 +1879,8 @@ def mate_reverse(kind, a, b):
         (na, ga), (nb, gb) = (caad._owner(ns, eval(e, env), kind) for e in (a, b))
         if na == nb:
             return None
-        frames = caad._frames(caad._geometry(ga, kind), caad._geometry(gb, kind))
+        ga, gb = caad._geometry(ga, kind), caad._geometry(gb, kind)
+        frames = caad._frames(ga, gb, centres=caad._centred(kind, ga, gb))
         # each part's middle in the mate's frame (Z the axis), the mate at 0
         pa, pb = ((f.inverse() * Location(ns[n].part.center(CenterOf.BOUNDING_BOX))).position for f, n in zip(frames, (na, nb)))
     except Exception:  # noqa: BLE001 - only a suggestion
@@ -1906,6 +1918,43 @@ def place_part(src, part, matrix):
         raise ValueError(f"There is no part {part} in this file.")
     out, _ = _place_row(src, None, f"place({part}, {loc})\n")
     return _ensure_caad_imports(out)
+
+
+def drop_unused_places(src):
+    """After a mate is added or changed (docs/08): {src, removed: [{index, part}]} without the place rows that do
+    nothing any more, as mates attach their part to a fixed one. Only rows as a drag writes them go: `place(part,
+    Location(<numbers>))`, with no parameter, no `fixed` and no comment."""
+    info = analyze(src)
+    names = [p["name"] for p in info["parts"]]
+    stmts = [s for s, _, _ in _feature_nodes(ast.parse(src))]
+    rows = [(f, _call_of(stmts[f["index"]])[2]) for f in info["features"] if f["kind"] == "place" and f["mate"]["a"]]
+    fixed = {names[0]} if names else set()
+    for f, args in rows:
+        value = args["fixed"][0] if "fixed" in args else ast.Constant(None)
+        if not isinstance(value, ast.Constant):
+            return {"src": src, "removed": []}  # only a run can tell which parts are fixed
+        if value.value is not None:
+            (fixed.add if value.value else fixed.discard)(f["mate"]["a"])
+    held, todo = set(fixed), list(fixed)  # the parts the mates attach to a fixed one
+    while todo:
+        p = todo.pop()
+        for f in info["features"]:
+            pair = (f["mate"]["a"], f["mate"]["b"]) if f["kind"] == "mate" else ()
+            for q in pair if p in pair else ():
+                if q and q not in held:
+                    held.add(q)
+                    todo.append(q)
+    lines, drop, removed = src.splitlines(keepends=True), set(), []
+    for f, args in rows:
+        stmt, part = stmts[f["index"]], f["mate"]["a"]
+        used = {n.id for n in ast.walk(stmt) if isinstance(n, ast.Name)}
+        own = set(range(stmt.lineno - 1, stmt.end_lineno))
+        above = lines[stmt.lineno - 2] if stmt.lineno > 1 else ""
+        if (part in held - fixed and "fixed" not in args and used == {"place", "Location", part}
+                and not any("#" in lines[i] or ";" in lines[i] for i in own) and not above.lstrip().startswith("#")):
+            drop |= _block_lines(lines, stmt)
+            removed.append({"index": f["index"], "part": part})
+    return {"src": "".join(x for i, x in enumerate(lines) if i not in drop).rstrip() + "\n" if removed else src, "removed": removed}
 
 
 def _fasten_new_part(src, index, part):

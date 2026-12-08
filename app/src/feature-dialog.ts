@@ -11,8 +11,9 @@ export type FeatureDialogHost = {
   source: () => string;
   /** Build `src` up to feature `upto` and show it without saving; the error message, if any. */
   preview: (src: string, upto: number) => Promise<string | null>;
-  /** Save the new source and rebuild as usual (the rollback bar returns to where it was). */
-  apply: (src: string) => Promise<void>;
+  /** Save the new source and rebuild as usual (the rollback bar returns to where it was). `removed`: other rows that
+   * went with the change (a mate replaces the Fastened one between its parts). */
+  apply: (src: string, kind: string, removed: number[]) => Promise<void>;
   /** Closed without changes. */
   cancel: () => void;
   /** Best selector for the selected edges or faces, if that's what is selected ("any": one edge or face, for a mate). */
@@ -41,6 +42,7 @@ export class FeatureDialog {
   private added = new Set<string>(); // optional fields the user chose to show
   private suggest = new Set<string>(); // fields with `auto` to suggest again: what they depend on changed
   private touched = new Set<string>(); // fields with `auto` the user set: no more suggestions
+  private shownAt = 0; // the feature's index in the preview: a mate that replaces a row before it moves up
   private timer = 0;
   private seq = 0;
 
@@ -53,8 +55,8 @@ export class FeatureDialog {
 
   get open() { return this.detail !== null; }
 
-  /** The mate being edited (its feature's index), or null. */
-  get mate(): number | null { return this.detail?.kind === "mate" ? this.detail.index : null; }
+  /** The mate being edited (its feature's index in the preview), or null. */
+  get mate(): number | null { return this.detail?.kind === "mate" ? this.shownAt : null; }
 
   /** Fill in fields from outside the dialog (a mate's handle dragged in the view), as if typed. */
   set(values: Record<string, string>) {
@@ -259,6 +261,13 @@ export class FeatureDialog {
     this.timer = window.setTimeout(() => this.preview(), delay);
   }
 
+  /** The source with the changes, the feature's index in it and the other rows that went. */
+  private async patched(d: FeatureDetail, changes: Record<string, string | null>) {
+    // An edit patches the current source: if the file changed meanwhile, the kernel refuses unless the feature is still there.
+    const src = await this.host.kernel.patchFeature(this.created?.src ?? this.host.source(), d.index, d.kind, changes);
+    return d.kind === "mate" ? this.host.kernel.replaceFastened(src, d.index) : { src, index: d.index, removed: [] };
+  }
+
   /** Patch and build up to this feature without saving; show values of changed expressions. */
   private async preview() {
     const d = this.detail;
@@ -269,12 +278,13 @@ export class FeatureDialog {
       if (seq !== this.seq) return;
     }
     const changes = this.changes();
-    let src: string;
-    try { src = await this.host.kernel.patchFeature(this.created?.src ?? this.host.source(), d.index, d.kind, changes); }
+    let now;
+    try { now = await this.patched(d, changes); }
     catch (e) { if (seq === this.seq) this.say((e as Error).message, true); return; }
     // Closed or changed meanwhile: a stale preview build would replace the rebuild that OK started.
     if (seq !== this.seq) return;
-    const error = await this.host.preview(src, d.index);
+    this.shownAt = now.index;
+    const error = await this.host.preview(now.src, now.index);
     if (seq !== this.seq || !this.detail) return;
     this.say(error ? `Preview: ${error}` : "", !!error);
     const sketch = d.fields!.find((f) => f.type === "sketch" && this.visible(f));
@@ -318,12 +328,11 @@ export class FeatureDialog {
       return;
     }
     if (!this.created && !Object.keys(changes).length) { this.cancel(); return; }
-    let src: string;
-    // An edit patches the current source: if the file changed meanwhile, the kernel refuses unless the feature is still there.
-    try { src = await this.host.kernel.patchFeature(this.created?.src ?? this.host.source(), d.index, d.kind, changes); }
+    let now;
+    try { now = await this.patched(d, changes); }
     catch (e) { this.say((e as Error).message, true); return; }
     this.close();
-    await this.host.apply(src);
+    await this.host.apply(now.src, d.kind, now.removed);
   }
 
   cancel() {
