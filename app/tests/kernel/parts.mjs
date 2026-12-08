@@ -526,6 +526,64 @@ with BuildPart() as lid:
     near(at5[3] - at0[3], lid(`h = slider(${sides}, position=5)`)[3], 1e-9, "flipped, it still slides the same way");
   });
 
+  test("fastened: two parts stay as drawn; picked geometry is brought together, centre to centre", () => {
+    const src = `from build123d import *
+from caad import fastened
+
+with BuildPart() as plate:
+    Box(40, 30, 5)
+    with Locations((12, 8)):
+        Hole(2)
+
+with BuildPart() as screw:
+    with Locations((50, 20, 60)):
+        Cylinder(2, 10, align=(Align.CENTER, Align.CENTER, Align.MAX))
+        Cylinder(4, 3, align=(Align.CENTER, Align.CENTER, Align.MIN))
+
+`;
+    const run = (mate) => call("run", `${src}${mate}\n`);
+    const at = (r, [x, y, z]) => { const p = m(r, "screw"); return [0, 4, 8].map((i) => +(p[i] * x + p[i + 1] * y + p[i + 2] * z + p[i + 3]).toFixed(6) + 0).join(); };
+    const under = [50, 20, 60], top = [50, 20, 63]; // the screw's head
+    const hole = "plate.edges().filter_by(GeomType.CIRCLE).group_by(Axis.Z)[-1][0]";
+    const neck = "screw.edges().filter_by(GeomType.CIRCLE).filter_by(lambda e: e.radius == 2).sort_by(Axis.Z)[-1]";
+    check(at(run("f = fastened(plate, screw)"), under) === "50,20,60", "two parts: as drawn");
+    const into = run(`f = fastened(${hole}, ${neck})`);
+    check(at(into, under) === "12,8,2.5" && at(into, top) === "12,8,5.5", "circle on circle: the screw in its hole, upright", into.error);
+    check(at(run(`f = fastened(${hole}, ${neck}, flip=True)`), top) === "12,8,-0.5", "flipped: from the other side");
+    const faces = "plate.faces().sort_by(Axis.Z)[-1], screw.faces().sort_by(Axis.Z)[0]";
+    check(at(run(`f = fastened(${faces})`), [50, 20, 50]) === "0,0,2.5", "face on face: in the middle of the plate, whatever holes it has");
+    check(at(run(`f = fastened(${faces}, offset=1, angle=90)`), [51, 20, 50]) === "0,1,3.5", "a gap, and a turn");
+    check(/need an edge or face/.test(run("f = fastened(plate, screw, offset=1)").error?.message) && /give two parts/.test(run(`f = fastened(plate, ${neck})`).error?.message), "errors say what to give");
+    const shown = (code) => { // the fields a dialog shows, by its show_if and hide_if
+      const fields = call("read_feature", `${src}${code}\n`, 3).fields, now = Object.fromEntries(fields.map((f) => [f.name, f.expr]));
+      const is = (c) => Object.entries(c).every(([k, v]) => [v].flat().includes(now[k]));
+      return fields.filter((f) => is(f.show_if ?? {}) && !(f.hide_if && is(f.hide_if))).map((f) => f.name).join();
+    };
+    check(shown("f = fastened(plate, screw)") === "type,a,b" && shown(`f = fastened(${faces})`) === "type,a,b,angle,offset,flip", "the dialog's fields", [shown("f = fastened(plate, screw)"), shown(`f = fastened(${faces})`)]);
+  });
+
+  test("revolute: circular edges and flat faces meet centre to centre, with a gap; straight edges and cylinders only line up", () => {
+    const src = `from build123d import *
+from caad import revolute
+
+with BuildPart() as axle:
+    Cylinder(3, 20)
+
+with BuildPart() as wheel:
+    with Locations((30, 5, 40)):
+        Cylinder(8, 4)
+
+`;
+    const z = (p, i) => `${p}.faces().sort_by(Axis.Z)[${i}]`, rim = (p, i) => `${p}.edges().filter_by(GeomType.CIRCLE).sort_by(Axis.Z)[${i}]`;
+    const side = (p) => `${p}.faces().filter_by(GeomType.CYLINDER)[0]`;
+    const r = (args) => { const x = call("run", `${src}w = revolute(${args})\n`); check(x.ok, args, x.error); return m(x, "wheel"); };
+    const middle = (args) => { const p = r(args); return [0, 4, 8].map((i) => +(p[i] * 30 + p[i + 1] * 5 + p[i + 2] * 40 + p[i + 3]).toFixed(6) + 0).join(); };
+    check(middle(`${rim("axle", -1)}, ${rim("wheel", 0)}`) === "0,0,12", "rim on rim: the wheel on the axle's end");
+    check(middle(`${z("axle", -1)}, ${z("wheel", 0)}, angle=30`) === "0,0,12", "face on face, turned: the same");
+    check(middle(`${z("axle", -1)}, ${z("wheel", 0)}, offset=1`) === "0,0,13" && middle(`${z("axle", -1)}, ${z("wheel", 0)}, offset=1, reverse=True`) === "0,0,13", "a gap, the same way when the angle is reversed");
+    check(middle(`${side("axle")}, ${side("wheel")}`) === "0,0,40", "cylinders: only the axes line up");
+  });
+
   test("planar: the faces together and parallel, x and y along them, offset the gap; a slider needs a direction", () => {
     const block = `from build123d import *
 from caad import planar, slider
@@ -610,6 +668,34 @@ with BuildPart() as knob:
     const same = mated.src.replace(hinge.b, "box.edges()[0]");
     const bad = call("run", same);
     check(bad.timeline.features.at(-1).status === "error" && /two parts/.test(bad.error?.message ?? ""), "written by hand: an error on the row", bad.error);
+  });
+
+  test("a new mate replaces the Fastened one between the same parts, and no other", () => {
+    const src = `from caad import fastened\n${two}\nlid_fastened = fastened(box, lid)\n\nwith BuildPart() as knob:\n    Cylinder(3, 40)\n`;
+    const added = call("insert_mate", src, null, { type: "revolute", ...hinge });
+    check(added.index === 5 && added.src.includes("fastened(box, lid)"), "inserting keeps it: the dialog can still change the parts", added);
+    const same = call("replace_fastened", added.src, added.index);
+    check(!same.src.includes("fastened(box, lid)") && same.index === 4 && same.removed.join() === "3" && call("run", same.src).ok, "the same parts: replaced", same);
+    const other = call("patch_feature", added.src, added.index, "mate", { type: "fastened", a: "box", b: "knob" });
+    const kept = call("replace_fastened", other, added.index);
+    check(kept.src === other && kept.index === 5 && call("run", kept.src).ok, "changed to other parts: the lid stays fastened", kept);
+  });
+
+  test("a mate makes a dragged part's place() row useless: it goes, unless it does something or holds more than a drag wrote", () => {
+    const row = "place(lid, Location((1, 2, 3)))\n", mate = "lid_revolute = revolute(" + hinge.a + ", " + hinge.b + ", angle=20)\n";
+    const src = (place, m = mate) => `from caad import place, revolute, fastened\n${two}\n${place}\n${m}`;
+    const tidy = (s) => call("drop_unused_places", s);
+    const t = tidy(src(row));
+    check(!t.src.includes("place(lid") && t.removed[0].part === "lid" && t.removed[0].index === 3, "gone", t);
+    check(m(call("run", t.src), "lid").join() === m(call("run", src(row)), "lid").join(), "nothing moved");
+    const keeps = (s, why) => check(tidy(s).src === s && !tidy(s).removed.length, why, tidy(s));
+    keeps(src(row, ""), "no mate: it places the lid");
+    keeps(src("place(box, Location((1, 2, 3)))\n"), "the box is fixed: the row places it, and the lid with it");
+    keeps(src("place(lid, Location((1, 2, 3)), fixed=True)\n"), "fixed there");
+    keeps(src(`place(box, fixed=False)\n${row}`), "nothing is fixed: the lid's row places both");
+    keeps(src("lid_x = 4\nplace(lid, Location((lid_x, 2, 3)))\n"), "a parameter in it");
+    keeps(src("place(lid, Location((1, 2, 3)))  # open\n") , "a comment on it");
+    keeps(src(`# beside the box\n${row}`), "a comment above it");
   });
 
   test("dragging a free part writes place(); again patches it; deleting a mate removes its row", () => {

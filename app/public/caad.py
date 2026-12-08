@@ -750,9 +750,10 @@ class Mate:
     and `b` (the part that moves), each part's frame as drawn (`frame_a`, `frame_b`: Locations), the value (`angle`
     in degrees about the frames' Z, or `position` in mm along it), its `range` and the file's `line`. A planar mate has `x`, `y` and `offset` instead, in mm along the first frame's
     X, its Y (times `y_sign`) and its Z, with `x_range` and `y_range`."""
-    x = y = offset = 0.0
+    x = y = offset = 0.0  # offset: a fastened or revolute mate's too (a fastened mate's turn is in `value`)
     x_range = y_range = None
     y_sign = 1
+    reverse = False
 
     def __init__(self, kind, a, b, frame_a, frame_b, value, range_, line):
         self.kind, self.a, self.b = kind, a, b
@@ -771,10 +772,12 @@ class Mate:
         """The free movement at `value` (default: the mate's own) as a Location in the first part's frame."""
         from build123d import Location
         v = self.value if value is None else value
-        if self.kind == "revolute":
-            return Location((0, 0, 0), (0, 0, v))
+        if self.kind == "revolute":  # the frames' Z is turned by reverse, which only the angle follows
+            return Location((0, 0, -self.offset if self.reverse else self.offset), (0, 0, v))
         if self.kind == "slider":
             return Location((0, 0, v))
+        if self.kind == "fastened":
+            return Location((0, 0, self.offset), (0, 0, v))
         if self.kind == "planar":
             return Location((self.x, self.y_sign * self.y, self.offset))
         return Location()
@@ -854,21 +857,23 @@ def _perpendicular(z):
 
 
 def _geometry(geo, what):
-    """What geometry gives a mate: ("axis" or "plane", origin, direction). A straight edge: its line (from its
+    """What geometry gives a mate: ("axis", "circle" or "plane", origin, direction). A straight edge: its line (from its
     middle); a circular edge: an axis through its centre along its normal; a cylindrical face: its axis; a flat face:
-    its centre and normal out of the part."""
-    from build123d import Axis, Edge, GeomType
+    the middle of its outline (its centroid would shift with every hole in it) and its normal out of the part."""
+    from build123d import Axis, CenterOf, Edge, GeomType
     if isinstance(geo, Edge):
         if geo.geom_type == GeomType.LINE:  # the same direction whichever way the edge runs: its largest component positive
             d = Axis(geo).direction.normalized()
             big = max((d.X, d.Y, d.Z), key=abs)
             return "axis", geo.center(), d if big > 0 else -d
         if geo.geom_type == GeomType.CIRCLE:
-            return "axis", geo.arc_center, geo.normal().normalized()
+            return "circle", geo.arc_center, geo.normal().normalized()
     else:
         if geo.geom_type == GeomType.PLANE:
             c = geo.center()
-            return "plane", c, geo.normal_at(c).normalized()
+            n = geo.normal_at(c).normalized()
+            middle = geo.center(CenterOf.BOUNDING_BOX)
+            return "plane", middle - n * (middle - c).dot(n), n
         if geo.geom_type == GeomType.CYLINDER:
             ax = geo.axis_of_rotation
             d = ax.direction.normalized()
@@ -877,22 +882,28 @@ def _geometry(geo, what):
     raise ValueError(f"{what}: a mate takes a straight or circular edge, or a flat or cylindrical face.")
 
 
-def _frames(geo_a, geo_b, flip=False, reverse=False):
+def _centred(kind, geo_a, geo_b):
+    """Do the two centres meet? In a fastened mate always; in a revolute when both have one: circular edges and flat
+    faces do (a wheel on its axle), a straight edge or a cylinder has no place of its own along its axis (a hinge)."""
+    return kind == "fastened" or kind == "revolute" and "axis" not in (geo_a[0], geo_b[0])
+
+
+def _frames(geo_a, geo_b, flip=False, reverse=False, centres=False):
     """Both parts' frames, B's oriented from A's so that geometry that already coincides gives no movement: along an
     axis the same direction, origin the point on B's axis nearest A's origin; a flat face's frame faces against A's,
     origin A's origin on B's plane. B's X is A's X (on B's plane). `flip` turns B over: its Z the other way, so B is
     turned half round about X and still moves along A's Z. `reverse` turns both frames' Z: nothing moves, but the
-    value counts the other way."""
+    value counts the other way. `centres`: B's origin is its own, so that the two centres meet (see _centred)."""
     from build123d import Location, Plane
     _, oa, za = geo_a
     xa = _perpendicular(za)
     kind_b, ob, nb = geo_b
-    if kind_b == "axis":
+    if kind_b != "plane":
         zb = nb if nb.dot(za) >= 0 else -nb
-        ob = ob + zb * (oa - ob).dot(zb)
+        ob = ob if centres else ob + zb * (oa - ob).dot(zb)
     else:
         zb = -nb
-        ob = oa - nb * (oa - ob).dot(nb)
+        ob = ob if centres else oa - nb * (oa - ob).dot(nb)
     xb = xa - zb * xa.dot(zb)
     xb = xb.normalized() if xb.length > 1e-6 else _perpendicular(zb)
     if flip:
@@ -931,9 +942,11 @@ def _in_range(kind, what, value, range_, unit):
 def _mate(kind, a, b, value=0, range_=None, flip=False, reverse=False):
     g = _user_globals()
     line = _caller()[0]
-    if kind == "fastened":
-        na, nb = _part_name(g, a, "fastened") if not _is_geometry(a) else _owner(g, a, "fastened")[0], \
-                 _part_name(g, b, "fastened") if not _is_geometry(b) else _owner(g, b, "fastened")[0]
+    as_drawn = kind == "fastened" and not (_is_geometry(a) and _is_geometry(b))
+    if as_drawn:
+        if _is_geometry(a) or _is_geometry(b):
+            raise TypeError("fastened: give two parts (they stay as drawn), or an edge or face of each (brought together).")
+        na, nb = _part_name(g, a, "fastened"), _part_name(g, b, "fastened")
     else:
         (na, ga), (nb, gb) = _owner(g, a, f"{kind}: the first"), _owner(g, b, f"{kind}: the second")
     if na == nb:
@@ -942,7 +955,7 @@ def _mate(kind, a, b, value=0, range_=None, flip=False, reverse=False):
     if _connected(rec, na, nb):
         raise ValueError(f"{kind}({na}, {nb}) closes a loop: {nb} is already attached to {na} through other mates; not supported yet.")
     range_ = _in_range(kind, *(("angle", value, range_, "°") if kind == "revolute" else ("position", value, range_, " mm")))
-    if kind == "fastened":
+    if as_drawn:
         from build123d import Location
         fa, fb = Location(), Location()
     else:
@@ -953,7 +966,7 @@ def _mate(kind, a, b, value=0, range_=None, flip=False, reverse=False):
                              "faces), or an edge of each part that runs the way it slides.")
         if kind == "planar" and not all(flat):
             raise ValueError("planar: give a flat face of each part.")
-        fa, fb = _frames(ga, gb, flip, reverse)
+        fa, fb = _frames(ga, gb, flip, reverse, _centred(kind, ga, gb))
     m = Mate(kind, na, nb, fa, fb, float(value), range_, line)
     rec["mates"].append(m)
     return m
@@ -964,18 +977,28 @@ def _is_geometry(x):
     return isinstance(x, (Edge, Face, ShapeList))
 
 
-def fastened(a, b):
-    """Keep part b where it is relative to part a, as drawn (docs/08): `lid_fastened = fastened(box, lid)`.
-    a and b are the parts (or an edge or face of each)."""
-    return _mate("fastened", a, b)
+def fastened(a, b, offset=0, angle=0, flip=False):
+    """Part b doesn't move relative to part a (docs/08). With two parts, `fastened(box, lid)`, it stays where it was
+    drawn. With an edge or face of each, it is brought there, centre to centre: two flat faces against each other, a
+    circular edge on a circular edge (a screw in its hole), two axes on one line. offset is the gap in mm along the
+    first one's normal or axis, angle turns b about it in degrees, flip=True turns b over, end for end."""
+    if (offset or angle or flip) and not (_is_geometry(a) and _is_geometry(b)):
+        raise TypeError("fastened: offset, angle and flip need an edge or face of each part; two parts stay as drawn.")
+    m = _mate("fastened", a, b, angle, flip=flip)
+    m.offset = float(offset)
+    return m
 
 
-def revolute(a, b, angle=0, range=None, reverse=False, flip=False):  # noqa: A002 - range is the mate's argument
+def revolute(a, b, angle=0, offset=0, range=None, reverse=False, flip=False):  # noqa: A002 - range is the mate's argument
     """A hinge (docs/08): part b turns about an axis of part a, `angle` degrees from where it was drawn.
     a and b are geometry, one of each part: a straight or circular edge or a cylindrical face (its axis), or a flat
-    face (its normal through its centre). range=(min, max) limits the angle. reverse=True: a positive angle turns
+    face (its normal through its centre). Two circular edges or flat faces meet centre to centre (a wheel against its
+    axle's end); a straight edge or a cylinder only lines up the axes, and b stays where it is along them (a hinge).
+    offset moves b along the axis, a gap in mm. range=(min, max) limits the angle. reverse=True: a positive angle turns
     the other way (at 0 nothing moves). flip=True: b is turned over, end for end (the angle turns the same way)."""
-    return _mate("revolute", a, b, angle, range, flip, reverse)
+    m = _mate("revolute", a, b, angle, range, flip, reverse)
+    m.offset, m.reverse = float(offset), bool(reverse)
+    return m
 
 
 def slider(a, b, position=0, range=None, reverse=False, flip=False):  # noqa: A002 - range is the mate's argument
