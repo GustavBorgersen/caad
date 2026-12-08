@@ -33,7 +33,7 @@ The workflow we want, without changing view:
 | :-- | :-- | :-- | :-- |
 | 1 | Sketch and extrude a box | `with BuildPart() as box:` … | The box; it is fixed |
 | 2 | *New part* on the box's top face: sketch, extrude | `with BuildPart() as lid:` … then `lid_fastened = fastened(box, lid)` | A second part in its own colour, attached to the box |
-| 3 | Select the box's rear edge and the lid's rear edge, <kbd>M</kbd>, choose *Revolute*, range 0–110°, name it `lid_hinge` | `lid_hinge = revolute(<box's edge>, <lid's edge>, range=(0, 110))` (replaces the Fastened mate) | The lid stays where it is: the edges already coincide |
+| 3 | Select the box's rear edge and the lid's rear edge, <kbd>M</kbd>, choose *Revolute*, range 0–110°, name it `lid_hinge` | `lid_hinge = revolute(<box's edge>, <lid's edge>, range=(0, 110), reverse=True)` (replaces the Fastened mate) | The lid stays where it is: the edges already coincide |
 | 4 | Drag the lid open | `angle=60` in `lid_hinge` | The lid swings about the hinge, live; written when you let go |
 | 5 | Sketch a knob on the open lid's top face | `with BuildPart() as knob:` … then `knob_fastened = fastened(lid, knob)` | You sketch on the face where you see it |
 | 6 | Drag the lid closed | `angle=0` in `lid_hinge` | The knob rides along on the lid, unchanged |
@@ -59,7 +59,7 @@ with BuildPart() as lid:
 
 lid_hinge = revolute(box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[-1],
                      lid.edges().filter_by(Axis.X).group_by(Axis.Z)[0].sort_by(Axis.Y)[-1],
-                     angle=60, range=(0, 110))
+                     angle=60, range=(0, 110), reverse=True)
 
 with BuildPart() as knob:
     with BuildSketch(lid.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk2:
@@ -83,6 +83,7 @@ knob_fastened = fastened(lid, knob)
 - **Rename** (<kbd>F2</kbd>, or the context menu on a part in the parts list, the Files tree or the view) renames the block and every reference to it in the design (selectors, mates, `with lid:`). It also renames the `from designs.box import lid` lines in the project's other designs. This is doc 09's rename, applied to parts.
 - **Names are unique within a design**, part and mate names together. Two designs can both have a `lid`.
 - **The Files tree shows a design's parts under it**, so a part can be exported, inserted elsewhere or renamed from there.
+- **A part's mates go with it** (decided 2026-12-07): a delete that leaves a part with nothing that makes a solid also deletes its mate and `place` rows, and the message names them. They stay when anything else uses the part (a sketch on its face).
 - **A part is listed once it has a feature that makes a solid** (decided 2026-12-03, after testing step 6): a new design's empty block (`pass`), or a block with only sketches or planes, is no part yet in the parts list, the Files tree or *Insert part*. A listed part rolled back to before its first solid stays in the parts list, greyed out with "no solid". **A delete that leaves a part with nothing**, or with only named sketches and planes that other parts use, removes the part: its blocks go, and each of those moves to just before its first use. Undo brings it all back. Anything else left in the part, its name used elsewhere, or being the design's only part keeps it (an empty part block holds `pass`). An emptied `with box:` goes instead of holding `pass`.
 
 ### Mates
@@ -92,15 +93,16 @@ knob_fastened = fastened(lid, knob)
 | **Fastened** | nothing | none: keeps the relative position as drawn | `RigidJoint` |
 | **Revolute** | one turn | `angle`, `range` | `RevoluteJoint` |
 | **Slider** | one direction | `position`, `range` | `LinearJoint` |
+| **Planar** | two directions, along a face | `x`, `y`, `offset`, ranges | none |
 | **Cylindrical** | a turn and a slide on one axis | `angle`, `position`, ranges | `CylindricalJoint` |
 | **Ball** | three turns | `angles` | `BallJoint` |
 
-Enough for now. Planar and pin-in-slot can come later, when needed.
+Enough for now. Pin-in-slot can come later, when needed.
 
 - **What you pick defines the mate's frame on each part:**
   - a straight edge, a circular edge or a cylindrical face gives an axis;
   - a flat face gives a frame at its centre, the second part's frame facing against the first's.
-- **Picked geometry that already coincides gives no movement.** B's frame is oriented from A's: same direction along the axis, origin at the nearest point. So a part drawn in place stays in place when it is mated (verified: without this, the lid jumped). The dialog has *Flip*, for faces mating the other way, and the value fields.
+- **Picked geometry that already coincides gives no movement.** B's frame is oriented from A's: same direction along the axis, origin at the nearest point. So a part drawn in place stays in place when it is mated (verified: without this, the lid jumped). The dialog has the value fields, *Reverse direction* and *Flip part over* (*Mate syntax*, *Reverse and flip*).
 - **Limits** are checked: a value outside its range is an error at the mate, like any feature error.
 - **One parent per part.** Mates form a tree with the fixed parts as roots, and a mate works whichever way round the two parts are written. A mate that would close a loop (a part reached by two paths, as in a four-bar linkage) is an error at that mate: "closes a loop; not supported yet". Loops need a real solver, which is a later item.
 
@@ -111,7 +113,7 @@ Agreed in step 7 (2026-12-04).
 ```python
 lid_hinge = revolute(box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[-1],
                      lid.edges().filter_by(Axis.X).group_by(Axis.Z)[0].sort_by(Axis.Y)[-1],
-                     angle=hinge_angle, range=(0, 110))
+                     angle=hinge_angle, range=(0, 110), reverse=True)
 knob_fastened = fastened(lid, knob)
 place(tray, Location((60, 0, 0), (0, 0, 90)))
 ```
@@ -131,12 +133,22 @@ place(tray, Location((60, 0, 0), (0, 0, 90)))
   | Mate | Call |
   | :-- | :-- |
   | Fastened | `fastened(a, b)` |
-  | Revolute | `revolute(a, b, angle=0, range=None, flip=False)`: `angle` in degrees about the axis |
-  | Slider | `slider(a, b, position=0, range=None, flip=False)`: `position` in mm along the axis |
+  | Revolute | `revolute(a, b, angle=0, range=None, reverse=False, flip=False)`: `angle` in degrees about the axis |
+  | Slider | `slider(a, b, position=0, range=None, reverse=False, flip=False)`: `position` in mm along the axis |
+  | Planar | `planar(a, b, x=0, y=0, offset=0, x_range=None, y_range=None, flip=False)`: mm along the faces, and the gap between them |
   | Cylindrical | `cylindrical(a, b, angle=0, position=0, angle_range=None, position_range=None, flip=False)` |
   | Ball | `ball(a, b, angles=(0, 0, 0), flip=False)`: degrees about the first frame's X, Y and Z |
 
-  `range=(min, max)` limits a value, and no range means no limit. `flip=True` reverses the second part's frame, for faces that mate the other way or an axis that runs the other way.
+  `range=(min, max)` limits a value, and no range means no limit.
+- **Planar is what two flat faces make** (decided 2026-12-07, after testing): the faces lie on each other and stay parallel, the part slides any way along them, and `offset` sets a gap. Slider first took two flat faces too and moved the part in and out between them, as Onshape's does, which nobody expects from picking two faces; now it is an error that points to Planar, and Slider always means one direction, along an edge or a cylinder. Unlike Onshape's, our Planar doesn't turn the part about the faces' normal. `x` and `y` count from where the part was drawn, along the model's own directions (+X and +Y on a horizontal face, `y` up on a vertical one), not the face's edges: those would swap when a side gets longer than another.
+- **Reverse and flip** are two settings (decided 2026-12-07; one `flip` for both turned a lid upside down when all you wanted was for it to open the other way):
+
+  | In the code | In the dialog | What it does | At 0 |
+  | :-- | :-- | :-- | :-- |
+  | `reverse=True` | *Reverse direction* | The value counts the other way: the lid opens up instead of down into the box | Nothing moves |
+  | `flip=True` | *Flip part over* | The moving part is turned over, end for end: a shaft put in from its other end. A positive value still goes the same way | The part is turned over |
+
+- **A positive value moves the part away** from the part it attaches to: a lid opens, a drawer comes out. The dialog sets *Reverse direction* for that (on a new mate, and when its type or geometry changes) by comparing the middles of the two parts, until you set it yourself. It is written into the code, not decided on each build, so a later change of size never turns a mate around. When neither direction is away (a shaft in its hole), it is left off. How `cylindrical` (two values) and `ball` (three) take `reverse` is decided when they are built.
 - **Free parts and fixing**: a moved free part gets one top-level `place(lid, Location((x, y, z), (rx, ry, rz)))` row, which later drags patch. `place(box, fixed=False)` releases a part and `place(box, Location(…), fixed=True)` fixes it elsewhere. A `place` row has no name: there is at most one per part.
 - **Geometry is taken where the mate is written**: its selectors run at the mate's line, on the parts as drawn so far, like any feature's. Features added to a part after the mate don't move its frame.
 - **Outside CAAD** the file builds as plain Python. The helpers record each mate in the `caad` module, with the design (module) it was written in, and return it. `caad.assembly()` places the parts along the mate tree and gives the design as a labelled `Compound`, so `export_step(assembly(), "box.step")` gives what CAAD's assembly STEP does. In CAAD the kernel reads the same records after the run.
@@ -152,6 +164,17 @@ The kernel runs the file as today. Every part is built as drawn and the caad hel
 ### Dragging
 
 - **What moves:** the part under the mouse moves by the nearest link up its branch of the mate tree that still has a free direction. For a free part, that link is its own placement. A part fastened to the lid drags the lid's hinge. If nothing up the branch can move (only Fastened mates up to a fixed part), a message says so.
+- **Only the grip moves a part** (decided 2026-12-07): a drag anywhere else turns the view, also on a selected part.
+- **The handles share one look** (2026-12-07, `handles.ts`; they replace three.js's gizmo, whose ring only drew the half facing the camera, so it jumped as the view turned and didn't say what it was for). They are fixed to the model: a line or arc over the way the part can go, with a mark where its range ends (thin without a range), a shaded area from 0 to where it is now, and a round grip with arrows just outside the part, the value next to it. A grip stops at the range and says so (`50° · max`), and isn't in the agent's renders.
+
+  | Part | Handle | Steps |
+  | :-- | :-- | :-- |
+  | Revolute | The axis, an arc about it, a wedge, one grip | Whole degrees |
+  | Slider | A line along its direction, one grip | Round mm, finer when zoomed in |
+  | Planar | Both directions (a rectangle when both have a range), one four-way grip | The same |
+  | No mate | A grip each for X, Y and Z | The same |
+
+- **In the mate's dialog** the preview has the handle too: dragging it fills in the dialog's fields, written with OK like the rest.
 - **No rebuild while dragging.** The kernel sends the mate tree to the view: per part, its parent, both frames, the mate type, ranges and current values. The view computes placements itself (the same formula) and moves the meshes of the dragged branch at 60 fps.
 - **On release** the value is written into the mate or `place` row (rule 5), and the file rebuilds in the background as after any edit.
 
@@ -222,7 +245,7 @@ with BuildPart() as shaft1:
 - **Names**: when the part's name is already taken in the design, it is imported under an alias, `from designs.gearbox import shaft as gearbox_shaft`. Deleting the import feature removes the block, and the import line when nothing else uses it. Renaming a part renames it in the designs that import it: the imported name, and the uses too unless the new name is taken there (then `import new as old`).
 - **No import loops**: a design that imports the open one, directly or through others, can't be inserted (Python can't run the loop). *Insert part* shows those designs greyed out, with why.
 - Designs run in their project's folder, so `import_step("imports/nema17.step")` finds the file; the page sends the project's `imports/` STEP files to the kernel with its Python files.
-- **An imported design's mates stay in that design.** `insert(shaft.part)` brings the part as drawn in its own design, and you mate it here. caad's helpers record each mate with the design it was written in, so importing a design never places parts in the importing one.
+- **An imported design's mates stay in that design.** `insert(shaft.part)` brings the part as drawn in its own design, and you mate it here. caad's helpers record each mate with the design it was written in, so importing a design never places parts in the importing one. The imported name itself (`shaft`) is no part here: only the blocks of this design are fixed, mated and in `assembly()`.
 - **Assembly STEP files** keep their parts as labelled children (verified: a box and lid exported as one STEP read back as `Compound` children `box` and `lid`). Inserting one asks: *one part*, or *one part per body*, the parts named from the STEP's labels. One body is `insert(step_body("imports/motor.step", "rotor"))` (`caad.step_body`: by its label, or its number from 0 when labels aren't unique).
 
 ## The agent
@@ -258,7 +281,7 @@ In the page's kernel (build123d 0.13 in Node, as the tests boot it):
 | **Dragging** | Writes code on release (the mate's value, or the free part's `place` row) |
 | **Fixed parts** | The first part by default; any part can be released, and fixed elsewhere |
 | **Free parts** | Drag freely; the move is written as `place(…)` |
-| **Mate types** | Fastened, Revolute, Slider, Cylindrical, Ball |
+| **Mate types** | Fastened, Revolute, Slider, Planar (added 2026-12-07), Cylindrical, Ball |
 | **Closed loops** | Not supported yet: an error at the mate that closes one |
 | **Kind of file** | A *design*, in the project's `designs/` folder (was `parts/`) |
 | **Old projects** | Not supported: CAAD is in early development. `parts/` folders aren't read as designs and nothing is migrated. The bundled examples are rewritten from scratch in the new conventions |
@@ -293,7 +316,8 @@ In the page's kernel (build123d 0.13 in Node, as the tests boot it):
 | **5** (done) | **Export per part and per design** | Right-click a part (the parts list, the Files tree, a face or edge in the view: its part's section, with Rename and Hide too): that part as drawn, into `exports/<design>/`. Right-click a design or the top bar's *Export*: STEP as one assembly with labelled parts (`exports/<design>.step`), STL one file per part (`exports/<design>/<part>.stl`); no downloads, the message says where. Agent: `export_part` takes a part name | The export rules above work |
 | **6** (done) | **Import** (08b) | *Insert part* (<kbd>I</kbd>, the Files tree's *Insert into …*), *Import STEP file…* into `imports/` alone; parts listed once they have a solid, the parts list from one part: parts of other designs (linked, aliased on a name clash, loops greyed out) and STEP files copied into `imports/`; assembly STEP as one part or one per body (`caad.step_body`); new blocks `<part>N` at the rollback bar; deleting an import drops its import line, renaming a part follows into importing designs. Agent: the guide's *Importing parts and STEP files*, `list_parts` lists imports | Parts from elsewhere can be inserted and built on |
 | **7** (done) | **Mate syntax** (design) | The brainstorm *Open* asked for, written into this doc (*Mate syntax*): how a mate reads, how it names the geometry on each part, its values | The syntax is agreed |
-| **8+** | **Mates** (08c), then **dragging** (08d) | Each likely two or three steps: caad's helpers with placing after the run (kernel, view) → the mate dialog (<kbd>M</kbd>) and the Fastened mate written when drawing on a part → dragging within the free directions, fix and release | Parts move as the walk-through describes |
+| **8** (MVP) | **Mates and dragging, first cut** (08c, 08d) | caad's `fastened`, `revolute`, `slider`, `planar` and `place` with placing after the run (`assembly()` outside CAAD); mate rows in the timeline (the link icon, the label with the value), rollback, delete and errors at the mate; the mate dialog (<kbd>M</kbd>: two axes selected make a Revolute, two flat faces a Planar, else Fastened; Type, *Attach to*, *Moves*, the value, *Reverse direction*, Range, *Flip part over*; a type change renames `<part>_<type>`); the Fastened mate written for a new part drawn on another (rule 2); the view shows each part placed; selecting a part shows a handle for the first link up its branch with a free direction (*Dragging*), and the release writes the angle, position, x and y, or `place()` row. Agent: the guide's *Mates* | A hinge can be added and dragged in the GUI |
+| **9+** | **The rest of the mates** | Cylindrical and Ball; fix and release in the GUI (a pin in the parts list); turning free parts; sketches, planes and previews drawn with their part's placement (the sketch editor on a moved part) | Parts move as the walk-through describes |
 
 *Drawing for the agent* (the roadmap's pen mode) is independent of these and can go in between.
 

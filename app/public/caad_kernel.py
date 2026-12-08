@@ -69,8 +69,36 @@ def _part_blocks(tree):
 
 def _feature_nodes(tree):
     """Every feature in file order: (statement, its part block, the part's name). Features of different parts can
-    interleave (`with box:` after the lid's block); their index is their place in this list."""
-    return [(s, block, name) for block, name, _ in _part_blocks(tree) for s in block.body]
+    interleave (`with box:` after the lid's block); their index is their place in this list. Mate and place rows are
+    top-level statements between the blocks (docs/08): (statement, None, None)."""
+    blocks = {id(b): (b, name) for b, name, _ in _part_blocks(tree)}
+    out = []
+    for node in tree.body:
+        if id(node) in blocks:
+            block, name = blocks[id(node)]
+            out += [(s, block, name) for s in block.body]
+        elif _mate_call(node) is not None:
+            out.append((node, None, None))
+    return out
+
+
+_MATES = ("fastened", "revolute", "slider", "planar")  # caad's mate helpers (docs/08)
+
+
+def _mate_call(stmt):
+    """The call of a mate row (`lid_hinge = revolute(...)`, or without a name) or a place row (`place(lid, ...)`),
+    else None."""
+    if isinstance(stmt, ast.Assign):
+        if not (len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)):
+            return None
+    elif not isinstance(stmt, ast.Expr):
+        return None
+    call = stmt.value
+    if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)):
+        return None
+    if call.func.id in _MATES or (call.func.id == "place" and isinstance(stmt, ast.Expr)):
+        return call
+    return None
 
 
 def _part_of(src, line):
@@ -121,14 +149,17 @@ def analyze(src, filename="part.py"):
                               "tier": "code", "name": None, "refs": [], "part": None}]}
     parts = [{"name": name, "line": block.lineno} for block, name, new in blocks if new]
     feats, names, pendings, planes, solid = [], set(), {}, set(), set()
-    for i, (s, _, part) in enumerate(_feature_nodes(tree)):
+    part_names = [p["name"] for p in parts]
+    for i, (s, block, part) in enumerate(_feature_nodes(tree)):
         pending = pendings.setdefault(part, [])  # pending sketches belong to their part's builder
         f = {"index": i, "line": s.lineno, "end": s.end_lineno, "label": _label(s, src), "kind": _kind(s),
              "tier": "code", "name": None, "part": part,
              "refs": sorted({n.id for n in ast.walk(s) if isinstance(n, ast.Name) and n.id in names})}
-        info = _feature_info(s, src, planes)
+        info = _mate_info(s, src, part_names) if block is None else _feature_info(s, src, planes)
         if info:
             f.update(tier=info["tier"], name=info.get("name"))
+            if info.get("mate"):
+                f["mate"] = info["mate"]
             if info.get("kind"):
                 f["kind"] = info["kind"]
             if info.get("implicit"):  # adds its faces to the builder's pending faces
@@ -145,7 +176,7 @@ def analyze(src, filename="part.py"):
             names.add(f["name"])
             if f["kind"] == "plane":
                 planes.add(f["name"])
-        if not isinstance(s, ast.Pass) and f["kind"] not in ("sketch", "plane"):
+        if not isinstance(s, ast.Pass) and block is not None and f["kind"] not in ("sketch", "plane"):
             solid.add(part)
         feats.append(f)
     for p in parts:  # a part is listed once a feature can make a solid: not while it has only `pass`, sketches or planes
@@ -323,8 +354,12 @@ def _mirror_label(a):
 
 
 def _signature(name):
-    """Signature of a build123d function, or of a class's constructor; None if it isn't one."""
+    """Signature of a build123d function, or of a class's constructor; None if it isn't one. caad's mate and place
+    helpers too (docs/08)."""
     import build123d
+    if name in _MATES or name == "place":
+        import caad
+        return inspect.signature(getattr(caad, name))
     obj = getattr(build123d, name, None)
     if not callable(obj):
         return None
@@ -394,6 +429,8 @@ def _call_of(stmt):
     if located:
         call = located[1]
     elif isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call) and isinstance(stmt.value.func, ast.Name):
+        call = stmt.value
+    elif _mate_call(stmt) is not None:  # a named mate: `lid_hinge = revolute(...)`
         call = stmt.value
     else:
         return None
@@ -634,7 +671,7 @@ def _axis_options(src, feats, env, first=None):
 
 
 def _ensure_caad_imports(src):
-    """Source importing caad's axis(), flip(), points() and regions() if calls use them and the file doesn't define them otherwise."""
+    """Source importing caad's axis(), flip(), points(), regions() and the mate helpers if calls use them and the file doesn't define them otherwise."""
     tree = ast.parse(src)
     bound = set()
     for n in ast.walk(tree):
@@ -645,7 +682,7 @@ def _ensure_caad_imports(src):
         elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
             bound.add(n.id)
     called = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-    for name in ("axis", "flip", "points", "regions"):
+    for name in ("axis", "flip", "points", "regions") + _MATES + ("place",):
         if name in called and name not in bound:
             src = _ensure_import(src, "caad", name)
     return src
@@ -740,6 +777,8 @@ def read_feature(src, index):
            # named private sketches before this feature: what a sketch field can refer to
            "sketches": [f["name"] for f in feats[:index] if f["kind"] == "sketch" and f["name"] and not f.get("implicit")]}
     found = _call_of(stmt)
+    if feat["kind"] in ("mate", "place"):
+        return _read_mate(src, feat, stmt, out)
     if feat["kind"] == "plane" and isinstance(stmt, ast.Assign):
         return _read_plane(src, index, feats, stmt, out)
     if feat["tier"] == "code" or not found:
@@ -1005,6 +1044,8 @@ def patch_feature(src, index, kind, changes):
     before = analyze(src)["features"]
     if index >= len(before) or before[index]["kind"] != kind or before[index]["tier"] == "code":
         raise ValueError("The file changed: this feature isn't there any more. Close the dialog and try again.")
+    if kind in ("mate", "place"):
+        return _patch_mate(src, index, kind, changes, before)
     out = src
     changes = {k: v if isinstance(v, str) else None for k, v in dict(changes).items()}  # JS null arrives as JsNull
     mirror = {k: changes.pop(k) for k in ("of", "into") if k in changes} if kind == "mirror" else None
@@ -1032,6 +1073,8 @@ def patch_feature(src, index, kind, changes):
         raise ValueError(f"The change would break the code ({e.msg}); nothing was written.") from None
     if len(after) != len(before) or after[index]["kind"] != kind:
         raise ValueError("The change would alter other features; nothing was written.")
+    if new_part is not None and part in (None, NEW_PART) and kind in ("extrude", "revolve"):  # drawn on a part: attached to it
+        out = _fasten_new_part(out, index, new_part.strip())
     return out
 
 
@@ -1289,7 +1332,11 @@ def _insert_target(tree, after):
     if after is not None and after < 0:
         block, name, _ = _part_blocks(tree)[0]
         return block, -1, name
-    stmt, block, name = nodes[-1 if after is None else min(after, len(nodes) - 1)]
+    i = len(nodes) - 1 if after is None else min(after, len(nodes) - 1)
+    stmt, block, name = nodes[i]
+    if block is None:  # after a mate row: the part of the nearest feature before it, in a `with <part>:` after the row
+        name = next((p for _, b, p in reversed(nodes[:i]) if b is not None), None)
+        return None, stmt, name
     return block, block.body.index(stmt), name
 
 
@@ -1362,16 +1409,29 @@ def _place(src, after, lines):
     """Source with the statement `lines` as a new feature after feature `after` (None: at the end, -1: first), in the
     part of the feature it follows: {src, index}."""
     t = _Text(src)
-    block, pos, _ = _insert_target(ast.parse(src), after)
+    tree = ast.parse(src)
+    nodes = _feature_nodes(tree)
+    block, pos, part = _insert_target(tree, after)
+    blank = lambda i: i >= len(t.lines) or not t.lines[i].strip()  # 0-based line index; past the end counts as blank
+    if block is None:  # after a mate row: `with <part>:` and the feature, after the row
+        if not part:
+            raise ValueError("There is no part before this mate to add the feature to.")
+        text = f"\nwith {part}:\n" + "".join("    " + line + "\n" for line in lines)
+        a = b = t.starts[pos.end_lineno]
+        if not blank(pos.end_lineno):
+            text += "\n"
+        if a == len(src) and src and not src.endswith("\n"):
+            text = "\n" + text
+        index = [s for s, _, _ in nodes].index(pos) + 1
+        return {"src": _ensure_caad_imports(src[:a] + text + src[b:]), "index": index}
     first = block.body[0]
     indent = t.lines[first.lineno - 1][:first.col_offset]
     text = "".join(indent + line + "\n" for line in lines)
     n = len(block.body)
     only_pass = n == 1 and isinstance(first, ast.Pass)
-    before = sum(len(b.body) for b, _, _ in _part_blocks(ast.parse(src)) if b.lineno < block.lineno)  # features in earlier blocks
+    before = sum(1 for s, _, _ in nodes if s.lineno < first.lineno)  # features before the block (other blocks, mates)
     # Each new feature is its own paragraph: a blank line between it and the features around it (docs/09).
     # Existing code is never reformatted, so a blank line already there is used rather than added.
-    blank = lambda i: i >= len(t.lines) or not t.lines[i].strip()  # 0-based line index; past the end counts as blank
     if only_pass:
         a, b, index = t.starts[first.lineno - 1], t.starts[first.end_lineno], before
     elif pos < 0:
@@ -1406,7 +1466,10 @@ def delete_feature(src, index):
     a, b = t.starts[stmt.lineno - 1], t.starts[stmt.end_lineno]
     if src[a:t.start(stmt)].strip() or src[t.end(stmt):b].split("#")[0].strip():
         raise ValueError("This feature shares its line with other code: delete it in the code.")
-    if len(block.body) == 1 and not any(_is_buildpart(i) for i in block.items):  # an emptied `with box:` goes
+    if block is None:  # a mate or place row: its lines go
+        lines = t.lines
+        out = "".join(line for i, line in enumerate(lines) if i not in _block_lines(lines, stmt)).rstrip() + "\n"
+    elif len(block.body) == 1 and not any(_is_buildpart(i) for i in block.items):  # an emptied `with box:` goes
         lines = t.lines
         out = "".join(line for i, line in enumerate(lines) if i not in _block_lines(lines, block)).rstrip() + "\n"
     elif len(block.body) == 1:
@@ -1425,12 +1488,32 @@ def _block_lines(lines, block):
     return out
 
 
+def _drop_mates(src, part):
+    """After a delete (docs/08): when `part` has nothing left that makes a solid, its mate and place rows go with it.
+    Otherwise, or when something else uses the part or one of those mates, the source as it is."""
+    info = analyze(src)
+    if any(p["name"] == part and p["solid"] for p in info["parts"]):
+        return src
+    tree = ast.parse(src)
+    rows = [s for (s, _, _), f in zip(_feature_nodes(tree), info["features"])
+            if f["kind"] in ("mate", "place") and part in (f["mate"]["a"], f["mate"]["b"])]
+    names = {part} | {s.targets[0].id for s in rows if isinstance(s, ast.Assign)}
+    skip = {id(n) for s in rows for n in ast.walk(s)} | {id(i.context_expr) for b, _, _ in _part_blocks(tree) for i in b.items}
+    if not rows or any(isinstance(n, ast.Name) and n.id in names and isinstance(n.ctx, ast.Load) and id(n) not in skip
+                       for n in ast.walk(tree)):
+        return src
+    lines = src.splitlines(keepends=True)
+    drop = set().union(*(_block_lines(lines, s) for s in rows))
+    return "".join(line for i, line in enumerate(lines) if i not in drop).rstrip() + "\n"
+
+
 def _tidy_part(src, part):
     """After a delete (docs/08): a part left with nothing, or with only named sketches and planes that other parts use,
     goes; each of those moves to just before its first use. Otherwise (anything else in it, its name used, or the
     file's only part) the source as it is."""
     if not part:
         return src
+    src = _drop_mates(src, part)
     tree = ast.parse(src)
     info = analyze(src)
     if len(info["parts"]) < 2:
@@ -1566,6 +1649,318 @@ def rename_feature(src, index, name, old=None):
     if len(after) != len(feats) or after[index]["name"] != name:
         raise ValueError("Renaming would change the timeline: rename it in the code.")
     return out
+
+
+# --- Mates (docs/08): top-level rows that join two parts, and place rows that move a free part ------------------
+
+_MATE_TYPES = _choices(("fastened", "Fastened"), ("revolute", "Revolute"), ("slider", "Slider"), ("planar", "Planar"))
+_MATE_VALUE = {"revolute": ("angle", "°"), "slider": ("position", " mm")}
+
+
+def _mate_label(name, m):
+    """"lid_hinge · Revolute box ↔ lid · 60°" for a mate as run (caad.Mate)."""
+    text = f"{m.kind.capitalize()} {m.a} ↔ {m.b}"
+    if m.kind in _MATE_VALUE:
+        text += f" · {round(m.value, 3) + 0.0:g}{_MATE_VALUE[m.kind][1]}"
+    elif m.kind == "planar":
+        text += f" · {round(m.x, 3) + 0.0:g}, {round(m.y, 3) + 0.0:g} mm"
+    return f"{name} · {text}" if name else text
+
+
+def _mate_info(stmt, src, parts):
+    """Tier, kind ("mate" or "place"), name and label of a mate or place row; None for other top-level code.
+    "mate": {type, a, b} with the parts its arguments name (read from the code: a mate's selectors name their part)."""
+    call = _mate_call(stmt)
+    if call is None:
+        return None
+    found = _call_of(stmt)
+    args = (found[2] if found else None) or {}
+    seg = lambda key: " ".join((ast.get_source_segment(src, args[key][0]) or "").split()) if key in args else None  # noqa: E731
+
+    def part(key):
+        node = args[key][0] if key in args else None
+        return next((n.id for n in ast.walk(node) if isinstance(n, ast.Name) and n.id in parts), None) if node else None
+
+    kind = call.func.id
+    if kind == "place":
+        p = part("part")
+        state = {"True": " · fixed", "False": " · free"}.get(seg("fixed"), "")
+        label = f"Place {p or '?'}{' · moved' if seg('location') and seg('location') != 'None' else ''}{state}"
+        return {"tier": "type", "kind": "place", "label": lambda pending: label, "mate": {"type": "place", "a": p, "b": None}}
+    name = stmt.targets[0].id if isinstance(stmt, ast.Assign) else None
+    a, b = part("a"), part("b")
+    text = f"{kind.capitalize()} {a or '?'} ↔ {b or '?'}"
+    if kind in _MATE_VALUE:
+        key, unit = _MATE_VALUE[kind]
+        text += f" · {seg(key) or '0'}{unit}"
+    elif kind == "planar":
+        text += f" · {seg('x') or '0'}, {seg('y') or '0'} mm"
+    label = f"{name} · {text}" if name else text
+    return {"tier": "type", "kind": "mate", "name": name, "label": lambda pending: label, "mate": {"type": kind, "a": a, "b": b}}
+
+
+def _read_mate(src, feat, stmt, out):
+    """read_feature for a mate or place row: its type, the two parts' geometry (a part's name, or an edge or face
+    picked in the view), the value, range and flip; a place row's part, location and fixed."""
+    found = _call_of(stmt)
+    if not found:
+        return out
+    call, sig, args = found
+    made = [p["name"] for p in analyze(src)["parts"] if p["line"] < stmt.lineno]
+    options = [{"expr": n, "label": n} for n in made]
+    seg = lambda key: ast.get_source_segment(src, args[key][0]) if key in args else None  # noqa: E731
+
+    def field(name, label, type_, own=True, **kw):
+        p = sig.parameters.get(name)
+        return {"name": name, "label": label, "type": type_, "expr": seg(name) if own else None, "value": None, "error": None,
+                "required": p is not None and p.default is inspect.Parameter.empty and own,
+                "default": _default_expr(p.default) if p is not None else None, **kw}
+
+    kind = out["call"] = call.func.id
+    if kind == "place":
+        out["fields"] = [field("part", "Part", "choice", options=options),
+                         field("location", "Location", "expr", placeholder="where it was drawn"),
+                         field("fixed", "Fixed", "choice", options=_choices((None, "Default"), ("True", "Fixed"), ("False", "Free")))]
+        return out
+    one, plane = {"type": ["revolute", "slider"]}, {"type": "planar"}
+    number = lambda name, label, when: {**field(name, label, "number"), "default": "0", "required": False, "show_if": when}  # noqa: E731
+    limits = lambda name, label, when: {**field(name, label, "expr", placeholder="(min, max); empty: no limit"), "show_if": when}  # noqa: E731
+    out["fields"] = [
+        {"name": "type", "label": "Type", "type": "choice", "pseudo": True, "required": True, "default": None,
+         "expr": kind, "value": None, "error": None, "options": _MATE_TYPES},
+        field("a", "Attach to", "choice", pick="any", options=options),
+        field("b", "Moves", "choice", pick="any", options=options),
+        number("angle", "Angle (°)", {"type": "revolute"}),
+        number("position", "Position (mm)", {"type": "slider"}),
+        number("x", "X (mm)", plane),
+        number("y", "Y (mm)", plane),
+        number("offset", "Offset between the faces (mm)", plane),
+        # suggested by the dialog (mate_reverse) while these fields change, until the user sets it
+        {**field("reverse", "Reverse direction", "bool", auto=["type", "a", "b"],
+                 note="Reverse: the value counts the other way; at 0 nothing moves."), "show_if": one},
+        limits("range", "Range", one),
+        limits("x_range", "X range", plane),
+        limits("y_range", "Y range", plane),
+        {**field("flip", "Flip part over", "bool", note="Flip: the part that moves is turned over, end for end."), "hide_if": {"type": "fastened"}},
+    ]
+    return out
+
+
+def _patch_mate(src, index, kind, changes, before):
+    """patch_feature for a mate or place row. A mate's "type" renames its call (fastened, revolute, slider, planar),
+    dropping the values the new type doesn't take, and its default name (`lid_revolute`) follows."""
+    changes = {k: v if isinstance(v, str) else None for k, v in dict(changes).items()}  # JS null arrives as JsNull
+    out = src
+    if kind == "mate":
+        old = _call_of(_feature_stmt(out, index))[0].func.id
+        new = changes.pop("type", None) or old
+        if new not in _MATES:
+            raise ValueError(f"Unknown mate type {new!r}.")
+        for name in [n for n, v in changes.items() if v is None]:
+            if name in _signature(old).parameters:
+                out = _patch_one(out, index, name, None)
+            del changes[name]
+        if new != old:
+            args = _call_of(_feature_stmt(out, index))[2]
+            for name in [n for n in args if n not in _signature(new).parameters]:
+                out = _patch_one(out, index, name, None)
+            stmt = _feature_stmt(out, index)
+            t = _Text(out)
+            out = out[:t.start(stmt.value.func)] + new + out[t.end(stmt.value.func):]
+            moving = analyze(out)["features"][index]["mate"]["b"]
+            if isinstance(stmt, ast.Assign) and moving and stmt.targets[0].id == f"{moving}_{old}" and _is_free(ast.parse(out), f"{moving}_{new}"):
+                out = rename_feature(out, index, f"{moving}_{new}")
+    for name, expr in changes.items():
+        out = _patch_one(out, index, name, expr)
+    try:
+        out = _ensure_caad_imports(out)
+        after = analyze(out)["features"]
+    except SyntaxError as e:
+        raise ValueError(f"The change would break the code ({e.msg}); nothing was written.") from None
+    if len(after) != len(before) or after[index]["kind"] != kind:
+        raise ValueError("The change would alter other features; nothing was written.")
+    return out
+
+
+def _place_row(src, after, text):
+    """Source with a top-level row (`text`, whole lines) after feature `after` (None: at the end): after a mate row or
+    at the end of a part block, else the block is split there (`with <part>:` carries on after the row). (src, index)."""
+    tree = ast.parse(src)
+    nodes = _feature_nodes(tree)
+    if not nodes:
+        raise ValueError("Make the parts first.")
+    i = len(nodes) - 1 if after is None or after >= len(nodes) - 1 else after
+    if i < 0:
+        raise ValueError("A mate goes after the parts it joins: roll forward first.")
+    lines = src.splitlines(True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
+    stmt, block, part = nodes[i]
+    if block is None or stmt is block.body[-1]:
+        at = (stmt if block is None else block).end_lineno
+        new = lines[:at] + ["\n", text] + (["\n"] if at < len(lines) and lines[at].strip() else []) + lines[at:]
+    else:
+        at = stmt.end_lineno
+        rest = lines[at:]
+        while rest and not rest[0].strip():
+            rest.pop(0)
+        new = lines[:at] + ["\n", text, "\n", f"with {part}:\n"] + rest
+    return "".join(new), i + 1
+
+
+def _parts_named(src, expr, parts):
+    try:
+        return [n.id for n in ast.walk(ast.parse(expr, mode="eval")) if isinstance(n, ast.Name) and n.id in parts]
+    except SyntaxError:
+        return []
+
+
+def insert_mate(src, after, params):
+    """Source with a new mate after feature `after` (None: at the end), at the top level (docs/08): {type, a, b, and
+    the values}. Named `<moving part>_<type>`. A Fastened mate between the same two parts goes: the new mate replaces
+    it (it would close a loop). Returns {src, index, name}."""
+    params = {k: v.strip() for k, v in dict(params).items() if isinstance(v, str) and v.strip()}
+    kind = params.pop("type", "fastened")
+    if kind not in _MATES:
+        raise ValueError(f"Unknown mate type {kind!r}.")
+    a, b = params.pop("a", None), params.pop("b", None)
+    if not a or not b:
+        raise ValueError("A mate joins two parts: select an edge or face of each (or two parts).")
+    after = after if isinstance(after, int) else None  # JS null arrives as JsNull
+    parts = [p["name"] for p in analyze(src)["parts"]]
+    pa, pb = (_parts_named(src, a, parts) or [None])[0], (_parts_named(src, b, parts) or [None])[0]
+    if pa and pa == pb:
+        raise ValueError(f"Both are on {pa}: a mate joins two parts.")
+    name = f"{pb or 'part'}_{kind}"
+    if not _is_free(ast.parse(src), name):
+        name = _free_name(src, name)
+    sig = _signature(kind)
+    kws = [f"{k}={v}" for k, v in params.items() if k in sig.parameters and not _is_default(v, sig.parameters[k].default)]
+    head = f"{name} = {kind}("
+    row = head + ", ".join([a, b] + kws) + ")"
+    if len(row) > 100:  # one argument per line, as the docs write them
+        row = head + (",\n" + " " * len(head)).join([a, b] + kws) + ")"
+    out, index = _place_row(src, after, row + "\n")
+    line = analyze(out)["features"][index]["line"]
+    late = [p["name"] for p in analyze(out)["parts"] if p["name"] in (pa, pb) and p["line"] > line]
+    if late:
+        raise ValueError(f"{late[0]} is made later in the file: roll forward past it to mate it.")
+    for f in reversed(analyze(out)["features"]):  # the Fastened mate it replaces
+        if f["kind"] == "mate" and f["index"] != index and f["mate"]["type"] == "fastened" and {f["mate"]["a"], f["mate"]["b"]} == {pa, pb}:
+            try:
+                out = delete_feature(out, f["index"])
+                index -= f["index"] < index
+            except ValueError:
+                pass
+    return {"src": _ensure_caad_imports(out), "index": index, "name": name}
+
+
+def mate_reverse(kind, a, b):
+    """Should a new mate between the expressions `a` and `b` get reverse=True, so that a positive value moves the
+    second part away from the first (a lid opens, a drawer comes out; docs/08)? Evaluated on the parts as built now.
+    None when it can't tell: not two parts' geometry, or no direction is away (a shaft in its hole)."""
+    if kind not in _MATE_VALUE or "_current" not in globals():
+        return None
+    import caad
+    from build123d import CenterOf, Location, Vector
+    ns, env = _current["ns"], _env()
+    try:
+        (na, ga), (nb, gb) = (caad._owner(ns, eval(e, env), kind) for e in (a, b))
+        if na == nb:
+            return None
+        frames = caad._frames(caad._geometry(ga, kind), caad._geometry(gb, kind))
+        # each part's middle in the mate's frame (Z the axis), the mate at 0
+        pa, pb = ((f.inverse() * Location(ns[n].part.center(CenterOf.BOUNDING_BOX))).position for f, n in zip(frames, (na, nb)))
+    except Exception:  # noqa: BLE001 - only a suggestion
+        return None
+    away = pb - pa
+    step = Vector(-pb.Y, pb.X, 0) if kind == "revolute" else Vector(0, 0, 1)  # which way a positive value moves it
+    s = step.dot(away)
+    return None if abs(s) <= 1e-3 * step.length * away.length else s < 0
+
+
+def _location_text(matrix):
+    """`Location((x, y, z), (rx, ry, rz))` for a 4×4 matrix (row-major, 16 numbers); no rotation: `Location((x, y, z))`."""
+    from build123d import Location
+    from OCP.gp import gp_Trsf
+    m = [float(v) for v in list(matrix)]
+    t = gp_Trsf()
+    t.SetValues(*m[:12])
+    loc = Location(t)
+    p, r = loc.position, loc.orientation
+    num = lambda v, d: f"{round(v, d) + 0.0:g}"  # noqa: E731 - no -0
+    pos = f"({num(p.X, 3)}, {num(p.Y, 3)}, {num(p.Z, 3)})"
+    rot = [num(v, 2) for v in (r.X, r.Y, r.Z)]
+    return f"Location({pos})" if all(v == "0" for v in rot) else f"Location({pos}, ({', '.join(rot)}))"
+
+
+def place_part(src, part, matrix):
+    """Source with free part `part` placed at `matrix` (a drag, docs/08): its place row's location changed, else a
+    new `place(part, Location(…))` row at the end."""
+    loc = _location_text(matrix)
+    feats = analyze(src)["features"]
+    row = next((f for f in feats if f["kind"] == "place" and f["mate"]["a"] == part), None)
+    if row is not None:
+        return patch_feature(src, row["index"], "place", {"location": loc})
+    if part not in [p["name"] for p in analyze(src)["parts"]]:
+        raise ValueError(f"There is no part {part} in this file.")
+    out, _ = _place_row(src, None, f"place({part}, {loc})\n")
+    return _ensure_caad_imports(out)
+
+
+def _fasten_new_part(src, index, part):
+    """After a new part's extrude or revolve (docs/08, rule 2): when its sketch is on a face of another part, a
+    `<part>_fastened = fastened(<other>, <part>)` row after the new part's block attaches it there."""
+    tree = ast.parse(src)
+    nodes = _feature_nodes(tree)
+    stmt, block, _ = nodes[index]
+    found = _call_of(stmt)
+    sketch_arg = FEATURE_TYPES.get(found[0].func.id, {}).get("sketch_arg") if found else None
+    arg = found[2].get(sketch_arg) if found and sketch_arg else None
+    sketch = _sketch_name(ast.get_source_segment(src, arg[0])) if arg else None
+    on = None
+    for s, _, _ in nodes:
+        if sketch and isinstance(s, ast.With) and isinstance(s.items[0].optional_vars, ast.Name) and s.items[0].optional_vars.id == sketch:
+            plane = s.items[0].context_expr.args[:1]
+            on = _part_of_expr(src, ast.get_source_segment(src, plane[0]), None) if plane else None
+    if not on or on == part:
+        return src
+    last = max(i for i, (_, b, _) in enumerate(nodes) if b is block)
+    name = f"{part}_fastened" if _is_free(tree, f"{part}_fastened") else _free_name(src, f"{part}_fastened")
+    out, _ = _place_row(src, last, f"{name} = fastened({on}, {part})\n")
+    return _ensure_caad_imports(out)
+
+
+def _matrix(loc):
+    """A Location as a 4×4 matrix, row-major (16 numbers)."""
+    t = loc.wrapped.Transformation()
+    return [t.Value(r, c) for r in (1, 2, 3) for c in (1, 2, 3, 4)] + [0.0, 0.0, 0.0, 1.0]
+
+
+def _assembly(ns, feats, parts):
+    """Where the run's mates and place rows put its parts, for the view (docs/08): {placements: {part: matrix},
+    mates: [{feature, kind, a, b, a_frame, b_frame, value, range; a planar one's x, y, y_sign, x_range, y_range}], by: {part: {mate, parent}}, fixed: [parts],
+    places: {part: feature}}. The view drags with it: it computes placements itself, with the same formula."""
+    if not parts or parts[0][0] is None:
+        return None
+    try:
+        import caad
+        solved = caad.solve_mates(ns)
+    except Exception:  # noqa: BLE001 - placing never fails the run: the parts stay where drawn
+        return None
+    rec = ns.get("__caad_mates__") or {"mates": [], "places": {}}
+    feature = lambda line: next((f["index"] for f in feats if line and f["line"] <= line <= f["end"]), None)  # noqa: E731
+    order = {id(m): i for i, m in enumerate(rec["mates"])}
+    built = {n for n, _ in parts}
+    return {"placements": {n: _matrix(loc) for n, loc in solved["placements"].items() if n in built},
+            "mates": [{"feature": feature(m.line), "kind": m.kind, "a": m.a, "b": m.b, "a_frame": _matrix(m.frame_a),
+                       "b_frame": _matrix(m.frame_b), "value": m.value, "range": list(m.range) if m.range else None,
+                       **({"x": m.x, "y": m.y, "y_sign": m.y_sign, "x_range": list(m.x_range) if m.x_range else None,
+                           "y_range": list(m.y_range) if m.y_range else None} if m.kind == "planar" else {})}
+                      for m in rec["mates"]],
+            "by": {n: {"mate": order[id(m)], "parent": p} for n, (m, p) in solved["by"].items()},
+            "fixed": [n for n in solved["fixed"] if n in built],
+            "places": {n: feature(p["line"]) for n, p in rec["places"].items()}}
 
 
 # --- Sketch editor: constrained sketches read into a model and edited as code (docs/06-sketches.md) ---
@@ -2733,11 +3128,14 @@ def _truncate(src, filename, upto):
     if upto is None or not nodes or upto >= len(nodes) - 1:
         return tree
     if upto < 0:
-        block = nodes[0][1]
+        block = next(b for _, b, _ in nodes if b is not None)
         block.body = [ast.copy_location(ast.Pass(), block.body[0])]
     else:
         stmt, block, _ = nodes[upto]
-        block.body = block.body[: block.body.index(stmt) + 1]
+        if block is None:  # a mate or place row: the file up to it
+            block = stmt
+        else:
+            block.body = block.body[: block.body.index(stmt) + 1]
     tree.body = tree.body[: tree.body.index(block) + 1]
     return tree
 
@@ -2865,10 +3263,14 @@ def run(src, filename="part.py", upto=None):
         mine = [f for f in feats if f["part"] == p["name"] and f["index"] <= last]
         if mine and p["name"] not in built and all(f["status"] == "ok" for f in mine):
             p["empty"] = True
+    for f in feats:  # a mate's label with its value as run (a parameter shows its number)
+        if f["kind"] == "mate" and f["status"] == "ok" and f["name"] and hasattr(ns.get(f["name"]), "kind"):
+            f["label"] = _mate_label(f["name"], ns[f["name"]])
     mesh = _tessellate_parts(parts) if parts else None
     t2 = time.perf_counter()
     globals()["_current"] = {"ns": ns, "shape": shape, "part": info["part"], "parts": parts}
     return {"ok": error is None, "timeline": info, "upto": last, "error": error, "mesh": mesh,
+            "assembly": _assembly(ns, feats, parts),
             "sketches": _sketch_outlines(ns, feats, last), "planes": _plane_outlines(ns, feats, last, shape),
             "summary": _summary(shape) if mesh else None, **_all_params(src, ns),
             "times": {"build": round(t1 - t0, 3), "mesh": round(t2 - t1, 3)}}

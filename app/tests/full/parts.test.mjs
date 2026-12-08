@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after } from "node:test";
 import { check } from "../common.mjs";
-import { openApp, steps } from "../ui/env.mjs";
+import { openApp, sleep, steps } from "../ui/env.mjs";
 
 const app = await openApp("parts");
 after(() => app.close());
@@ -199,10 +199,10 @@ with BuildPart() as tray:
   await page.click("#feature-panel .primary");
   await page.waitForFunction(() => window.caad.state.result?.timeline?.parts?.map((p) => p.name).join() === "tray,lid_hinge" && !window.caad.state.result.preview && !window.caad.kernel.buildInflight, { timeout: 60_000 });
   const code = await page.evaluate(() => window.caad.editor.text);
-  check(code.endsWith("Align.MIN))\n\nwith BuildPart() as lid_hinge:\n    with BuildSketch(tray.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:\n        Rectangle(60, 40)\n\n    extrude(sk1.sketch, amount=10)\n"),
-    "a new block with the sketch and the extrude", code);
+  check(code.endsWith("Align.MIN))\n\nwith BuildPart() as lid_hinge:\n    with BuildSketch(tray.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:\n        Rectangle(60, 40)\n\n    extrude(sk1.sketch, amount=10)\n\nlid_hinge_fastened = fastened(tray, lid_hinge)\n")
+    && code.includes("from caad import fastened\n"), "a new block with the sketch and the extrude; drawn on the tray, so fastened to it", code);
   const r = await result();
-  check(r.ok && r.parts.join() === "tray,lid_hinge" && r.features.join() === "tray,lid_hinge,lid_hinge", "two parts, built", r);
+  check(r.ok && r.parts.join() === "tray,lid_hinge" && r.features.join() === "tray,lid_hinge,lid_hinge,", "two parts, built; the mate has no part", r);
   await app.shot("parts-new-part.png");
 });
 
@@ -370,4 +370,164 @@ step("an empty design: no part until one is made; an inserted STEP file is its p
   check(await page.evaluate(() => window.caad.editor.text) === before, "the design is unchanged");
   check(/Insert into empty/.test(await app.message()), "the message offers to insert it", await app.message());
   await page.click("#tab-timeline");
+});
+
+const grip = (n = 0) => page.$$eval(".handle .grip", (all, n) => { const g = all[n]; const r = g.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; }, n);
+
+step("mates: M between an edge of each part makes a hinge; dragging the lid turns it, writing the angle (step 8)", async () => {
+  const path = "caad-examples/designs/hinge.py";
+  const src = `from build123d import *
+
+with BuildPart() as box:
+    Box(40, 30, 20)
+
+with BuildPart() as lid:
+    with BuildSketch(Plane.XY.offset(10)) as sk1:
+        Rectangle(40, 30)
+    extrude(sk1.sketch, amount=3)
+`;
+  const text = () => page.evaluate(() => window.caad.editor.text);
+  await page.evaluate(async ([p, s]) => { await window.caad.state.workspace.write(p, s); await window.caad.refresh(); await window.caad.openPart(p); }, [path, src]);
+  await page.waitForFunction((p) => window.caad.state.path === p && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, path);
+  await page.evaluate(async () => {
+    const one = async (e) => (await window.caad.kernel.highlightIndices(e)).edges[0];
+    const a = await one("box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[-1]");
+    const b = await one("lid.edges().filter_by(Axis.X).group_by(Axis.Z)[0].sort_by(Axis.Y)[-1]");
+    window.caad.viewer.selectPicks([a, b].map((index) => ({ kind: "edge", index, type: "LINE", point: [0, 0, 0] })));
+  });
+  await page.click('#commands [data-command="mate"]');
+  await page.waitForSelector('#feature-panel:not([hidden]) [data-field="type"] select', { timeout: 30_000 });
+  check(await page.$eval('#feature-panel [data-field="type"] select', (s) => s.value) === "revolute", "two straight edges: a Revolute");
+  const reversed = () => page.$eval('#feature-panel [data-field="reverse"] input', (b) => b.checked);
+  check(await reversed(), "Reverse direction is set, so that a positive angle opens the lid");
+  await page.select('#feature-panel [data-field="type"] select', "slider");
+  await page.waitForFunction(() => !document.querySelector('#feature-panel [data-field="reverse"] input').checked, { timeout: 30_000 }); // along the edge: neither way is away
+  await page.select('#feature-panel [data-field="type"] select', "revolute");
+  await page.waitForFunction(() => document.querySelector('#feature-panel [data-field="reverse"] input').checked, { timeout: 30_000 });
+  await page.type('#feature-panel [data-field="range"] input', "(0, 110)");
+  await page.waitForFunction(() => !window.caad.kernel.buildInflight && document.querySelector(".handle .label")?.textContent === "0° · min", { timeout: 30_000 });
+  await app.shot("parts-mate-dialog.png");
+  const inDialog = await grip();
+  await page.mouse.move(inDialog.x, inDialog.y);
+  await page.mouse.down();
+  await page.mouse.move(inDialog.x, inDialog.y - 60, { steps: 5 });
+  await page.mouse.up();
+  const typed = await page.$eval('#feature-panel [data-field="angle"] input', (i) => +i.value);
+  check(typed > 0 && !(await text()).includes("revolute"), "the grip works in the dialog: it fills in the angle, nothing is written yet", typed);
+  await page.$eval('#feature-panel [data-field="angle"] input', (i) => { i.value = ""; i.dispatchEvent(new Event("input")); });
+  await page.click("#feature-panel .primary");
+  await page.waitForFunction(() => window.caad.state.result?.timeline?.features?.length === 4 && !window.caad.state.result.preview && !window.caad.kernel.buildInflight, { timeout: 60_000 });
+  check((await text()).includes("lid_revolute = revolute(box.edges()") && (await text()).includes("from caad import revolute"), "the mate's row", await text());
+  const row = await page.$eval('#timeline li.feature[data-index="3"]', (li) => li.textContent);
+  check(/Revolute box ↔ lid/.test(row), "its timeline row", row);
+  await page.evaluate(async () => { const f = (await window.caad.kernel.highlightIndices("lid.faces().sort_by(Axis.Z)[-1]")).faces[0]; window.caad.viewer.onSelect([{ kind: "face", index: f, type: "PLANE", point: [0, 0, 0] }]); });
+  // The grip on the hinge's arc: turning the view leaves the arc where it is in the model; a drag turns the lid.
+  await page.waitForSelector(".handle .grip", { timeout: 10_000 });
+  await app.shot("parts-hinge-closed.png");
+  const at = await grip();
+  await page.mouse.move(at.x, at.y);
+  await page.mouse.down();
+  await page.mouse.move(at.x, at.y + 60, { steps: 5 });
+  check(await page.$eval(".handle .label", (l) => l.textContent) === "0° · min", "the range stops it at 0");
+  for (let i = 1; i <= 60 && await page.$eval(".handle .label", (l) => parseFloat(l.textContent)) < 20; i++) await page.mouse.move(at.x, at.y - 4 * i);
+  await app.shot("parts-hinge-dragging.png");
+  const shown = await page.$eval(".handle .label", (l) => parseFloat(l.textContent));
+  check(shown >= 20 && shown < 30, "dragging up opens the lid, the label shows the angle", shown);
+  await page.mouse.up();
+  await page.waitForFunction((v) => new RegExp(`angle=${v}\\b`).test(window.caad.editor.text) && !window.caad.kernel.buildInflight, { timeout: 30_000 }, shown);
+  const lid = await page.evaluate(() => window.caad.state.result.assembly.placements.lid);
+  check(Math.abs(lid[5] - Math.cos((shown * Math.PI) / 180)) < 1e-6 && lid[9] < 0, "the lid opened that far: its front went up", lid);
+  await page.waitForSelector(".handle .grip", { timeout: 10_000 }); // the lid is still selected: drag on
+  for (const [v, ...dir] of [["front", 0, -1, 0.01], ["right", 1, 0, 0.01], ["back", 1, 1.2, 0.9]]) {
+    await page.evaluate((d) => { const { viewer } = window.caad; viewer.viewFrom(viewer.camera.position.clone().set(...d)); }, dir);
+    await sleep(500); // the camera's move
+    const g = await grip();
+    await page.mouse.move(g.x, g.y);
+    await page.mouse.down();
+    await page.mouse.move(g.x, g.y - 15, { steps: 5 });
+    const now = await page.$eval(".handle .label", (l) => parseFloat(l.textContent));
+    await app.shot(`parts-hinge-${v}.png`);
+    await page.mouse.move(g.x, g.y, { steps: 5 });
+    const back = await page.$eval(".handle .label", (l) => parseFloat(l.textContent));
+    await page.mouse.up();
+    check(now > shown && Math.abs(back - shown) <= 1, `from the ${v}: up opens it further, back again closes it`, [shown, now, back]);
+    await page.waitForFunction(() => !window.caad.kernel.buildInflight && document.querySelector(".handle .grip"), { timeout: 30_000 });
+  }
+  await app.shot("parts-mate.png");
+  await page.focus('#timeline li.feature[data-index="2"]');
+  await page.keyboard.press("Delete");
+  await page.waitForFunction(() => !window.caad.editor.text.includes("lid_revolute") && !window.caad.kernel.buildInflight, { timeout: 30_000 });
+  check(/deleted, with lid_revolute/.test(await app.message()), "deleting the lid's extrude takes its mate along, and says so", await app.message());
+});
+
+step("mates: two flat faces make a Planar, dragged in the plane; a slider and a free part have the same grips", async () => {
+  const path = "caad-examples/designs/slide.py";
+  const src = `from build123d import *
+
+with BuildPart() as base:
+    Box(60, 40, 10)
+
+with BuildPart() as block:
+    with Locations((0, 0, 30)):
+        Box(15, 10, 8)
+`;
+  const text = () => page.evaluate(() => window.caad.editor.text);
+  const label = (n = 0) => page.$$eval(".handle .label", (all, n) => all[n].textContent, n);
+  const settled = () => page.waitForFunction(() => !window.caad.kernel.buildInflight && document.querySelector(".handle .grip"), { timeout: 30_000 });
+  const open = async (code) => {
+    await page.evaluate(async ([p, s]) => { await window.caad.state.workspace.write(p, s); await window.caad.refresh(); await window.caad.openPart(p); }, [path, code]);
+    await page.waitForFunction((p, s) => window.caad.state.path === p && window.caad.editor.text === s && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, path, code);
+  };
+  const face = (e) => page.evaluate(async (e) => (await window.caad.kernel.highlightIndices(e)).faces[0], e);
+  const pickBlock = async () => {
+    const f = await face("block.faces().sort_by(Axis.Z)[-1]");
+    await page.evaluate((index) => window.caad.viewer.onSelect([{ kind: "face", index, type: "PLANE", point: [0, 0, 0] }]), f);
+    await settled();
+  };
+  const drag = async (n, dx, dy, shot) => {
+    const g = await grip(n);
+    await page.mouse.move(g.x, g.y);
+    await page.mouse.down();
+    await page.mouse.move(g.x + dx, g.y + dy, { steps: 6 });
+    if (shot) await app.shot(shot);
+    const t = await label(n);
+    await page.mouse.up();
+    return t;
+  };
+
+  await open(src);
+  await pickBlock();
+  check(await page.$$eval(".handle .grip", (g) => g.length) === 3 && await label(2) === "Z", "no mate: a grip each for X, Y and Z");
+  await app.shot("parts-free.png");
+  check(/^Z -/.test(await drag(2, 0, 40)), "Z down");
+  await page.waitForFunction(() => /place\(block, Location\(\(0, 0, -/.test(window.caad.editor.text) && !window.caad.kernel.buildInflight, { timeout: 30_000 });
+
+  await open(src + "\n");
+  const picks = [await face("base.faces().sort_by(Axis.Z)[-1]"), await face("block.faces().sort_by(Axis.Z)[0]")];
+  await page.evaluate((p) => window.caad.viewer.selectPicks(p.map((index) => ({ kind: "face", index, type: "PLANE", point: [0, 0, 0] }))), picks);
+  await page.click('#commands [data-command="mate"]');
+  await page.waitForSelector('#feature-panel:not([hidden]) [data-field="type"] select', { timeout: 30_000 });
+  check(await page.$eval('#feature-panel [data-field="type"] select', (s) => s.value) === "planar", "two flat faces: a Planar");
+  check(!(await page.$('#feature-panel [data-field="reverse"]')) && !!(await page.$('#feature-panel [data-field="offset"]')), "its own fields");
+  await settled();
+  const t = await drag(0, 60, 20, "parts-planar-dialog.png");
+  const [x, y] = await page.evaluate(() => ["x", "y"].map((k) => +document.querySelector(`#feature-panel [data-field="${k}"] input`).value));
+  check(x !== 0 && y !== 0 && t === `x ${x} · y ${y}`, "one grip for both ways, into the dialog's X and Y", [t, x, y]);
+  await page.type('#feature-panel [data-field="x_range"] input', "(-20, 20)");
+  await page.type('#feature-panel [data-field="y_range"] input', "(-15, 15)");
+  await page.click("#feature-panel .primary");
+  await page.waitForFunction(() => window.caad.editor.text.includes("x_range=(-20, 20)") && !window.caad.state.result.preview && !window.caad.kernel.buildInflight, { timeout: 60_000 });
+  check((await text()).includes("block_planar = planar(base.faces()"), "the mate's row", await text());
+  const m = await page.evaluate(() => window.caad.state.result.assembly.placements.block);
+  check(Math.abs(m[3] - x) < 1e-6 && Math.abs(m[7] - y) < 1e-6 && Math.abs(m[11] + 21) < 1e-6, "the block lies on the base, moved by x and y", m);
+  await pickBlock();
+  check(/x 20 max/.test(await drag(0, 500, 100, "parts-planar.png")), "the range stops it");
+  await page.waitForFunction(() => /\bx=20\b/.test(window.caad.editor.text) && !window.caad.kernel.buildInflight, { timeout: 30_000 });
+
+  await open(`${src}
+block_slider = slider(base.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[0], block.edges().filter_by(Axis.X).group_by(Axis.Z)[0].sort_by(Axis.Y)[0], range=(-10, 30))
+`.replace("import *\n", "import *\nfrom caad import slider\n"));
+  await pickBlock();
+  check(/^\d+(\.\d+)? mm/.test(await drag(0, 60, 20, "parts-slider.png")), "a slider: one grip, in mm");
+  await page.waitForFunction(() => /position=\d/.test(window.caad.editor.text) && !window.caad.kernel.buildInflight, { timeout: 30_000 });
 });

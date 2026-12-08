@@ -15,8 +15,8 @@ export type FeatureDialogHost = {
   apply: (src: string) => Promise<void>;
   /** Closed without changes. */
   cancel: () => void;
-  /** Best selector for the selected edges or faces, if that's what is selected. */
-  selection: (kind: "edge" | "face") => string | null;
+  /** Best selector for the selected edges or faces, if that's what is selected ("any": one edge or face, for a mate). */
+  selection: (kind: "edge" | "face" | "any") => string | null;
   /** Show the regions of the sketch field's sketch in the view to pick (null: none); a click calls `toggle`. */
   regions: (r: SketchRegions | null, toggle: (index: number) => void) => void;
 };
@@ -31,14 +31,16 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const pyName = (s: string) => s.toLowerCase().replace(/\s+/g, "_").replace(/[^a-z0-9_]/g, "").replace(/^\d+/, "");
 
 /** Do the fields' expressions match `cond` ({field: expression}, None arriving as undefined)? */
-const matches = (cond: Record<string, string | null>, exprs: Map<string, string | null>) =>
-  Object.entries(cond).every(([k, v]) => (exprs.get(k) ?? null) === (v ?? null));
+const matches = (cond: Record<string, string | string[] | null>, exprs: Map<string, string | null>) =>
+  Object.entries(cond).every(([k, v]) => (Array.isArray(v) ? v.includes(exprs.get(k) ?? "") : (exprs.get(k) ?? null) === (v ?? null)));
 
 export class FeatureDialog {
   private detail: FeatureDetail | null = null;
   private created: { src: string; original: string } | null = null; // a new feature: its source, not saved yet
   private exprs = new Map<string, string | null>(); // current expression per field; null = not in the code
   private added = new Set<string>(); // optional fields the user chose to show
+  private suggest = new Set<string>(); // fields with `auto` to suggest again: what they depend on changed
+  private touched = new Set<string>(); // fields with `auto` the user set: no more suggestions
   private timer = 0;
   private seq = 0;
 
@@ -51,12 +53,28 @@ export class FeatureDialog {
 
   get open() { return this.detail !== null; }
 
+  /** The mate being edited (its feature's index), or null. */
+  get mate(): number | null { return this.detail?.kind === "mate" ? this.detail.index : null; }
+
+  /** Fill in fields from outside the dialog (a mate's handle dragged in the view), as if typed. */
+  set(values: Record<string, string>) {
+    if (!this.detail) return;
+    for (const [name, expr] of Object.entries(values)) {
+      this.assign(name, expr);
+      const input = this.el.querySelector<HTMLInputElement>(`[data-field="${name}"] input`);
+      if (input) input.value = expr;
+    }
+    this.schedule(0);
+  }
+
   /** Open for a feature; `newSrc` when it's a new feature that exists only in that (unsaved) source. */
   show(detail: FeatureDetail, newSrc?: string) {
     this.detail = detail;
     this.created = newSrc ? { src: newSrc, original: this.host.source() } : null;
     this.exprs = new Map(detail.fields!.map((f) => [f.name, f.expr ?? null]));
     this.added.clear();
+    this.suggest.clear();
+    this.touched.clear();
     this.render();
     this.el.hidden = false;
     this.el.querySelector<HTMLInputElement>("input[type=text]")?.focus();
@@ -122,7 +140,7 @@ export class FeatureDialog {
       row.querySelector<HTMLButtonElement>(".use")?.addEventListener("click", () => {
         const kind = field.pick ?? (field.type === "faces" || field.type === "sketch" ? "face" : "edge");
         const sel = this.host.selection(kind);
-        if (!sel) { this.say(`Select ${field.pick ? `a flat ${kind}` : `${kind}s`} in the view first.`, true); return; }
+        if (!sel) { this.say(`Select ${kind === "any" ? "one edge or face" : field.pick ? `a flat ${kind}` : `${kind}s`} in the view first.`, true); return; }
         const expr = field.pick && field.template ? field.template.replace("{}", sel) : sel;
         this.assign(name, expr);
         if (input instanceof HTMLSelectElement) this.render(); // the selection becomes an option
@@ -147,6 +165,11 @@ export class FeatureDialog {
     const fields = this.detail!.fields!;
     const flips = fields.filter((g) => g.type === "flip" && g.of === name && this.exprs.get(g.name) != null && this.exprs.get(g.name) === this.flipped(g));
     this.exprs.set(name, expr);
+    for (const g of fields) {
+      if (!g.auto) continue;
+      if (g.name === name) { this.touched.add(name); this.suggest.delete(name); }
+      else if (g.auto.includes(name) && !this.touched.has(g.name)) this.suggest.add(g.name);
+    }
     for (const g of flips) this.exprs.set(g.name, this.flipped(g));
     for (const g of fields) {
       if (g.type !== "flip" || !g.inward || isSketch(this.exprs.get(g.of!) ?? null) || (name !== g.of && !(name in g.inward))) continue;
@@ -186,7 +209,7 @@ export class FeatureDialog {
       const opts = [...(f.options ?? [])];
       if (expr !== null && !opts.some((o) => (o.expr ?? null) === expr)) opts.push({ expr, label: expr });
       input = `<select>${opts.map((o) => `<option value="${esc(o.expr ?? "")}"${(o.expr ?? null) === expr ? " selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`;
-      if (f.pick || sketch) input += `<button class="use" title="Use the ${sketch ? "faces" : f.pick} selected in the view">Use selection</button>`;
+      if (f.pick || sketch) input += `<button class="use" title="Use the ${sketch ? "faces" : f.pick === "any" ? "edge or face" : f.pick} selected in the view">Use selection</button>`;
     } else if (f.type === "bool" && (expr === null || expr === "True" || expr === "False")) {
       input = `<input type="checkbox"${expr === "True" ? " checked" : ""}>`;
     } else if (f.type === "flip" && (expr === null || expr === this.flipped(f))) {
@@ -211,6 +234,26 @@ export class FeatureDialog {
     return out;
   }
 
+  /** Fill in the suggested fields (a mate's Reverse direction: a positive value moves the part away). */
+  private async suggestions() {
+    const d = this.detail;
+    const now = () => (["type", "a", "b"] as const).map((k) => this.exprs.get(k) ?? "") as [string, string, string];
+    while (this.suggest.size && this.detail === d) {
+      const args = now();
+      const reverse = await this.host.kernel.mateReverse(...args).catch(() => null);
+      if (this.detail !== d) return;
+      if (now().join("\n") !== args.join("\n")) continue; // changed meanwhile: ask again
+      if (this.suggest.size) {
+        for (const name of this.suggest) this.exprs.set(name, reverse ? "True" : null);
+        this.suggest.clear();
+        for (const f of d!.fields!) {
+          const box = f.auto && this.el.querySelector<HTMLInputElement>(`[data-field="${f.name}"] input[type=checkbox]`);
+          if (box) box.checked = this.exprs.get(f.name) === "True";
+        }
+      }
+    }
+  }
+
   private schedule(delay = PREVIEW_DELAY_MS) {
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => this.preview(), delay);
@@ -221,6 +264,10 @@ export class FeatureDialog {
     const d = this.detail;
     if (!d) return;
     const seq = ++this.seq;
+    if (this.suggest.size) {
+      await this.suggestions();
+      if (seq !== this.seq) return;
+    }
     const changes = this.changes();
     let src: string;
     try { src = await this.host.kernel.patchFeature(this.created?.src ?? this.host.source(), d.index, d.kind, changes); }
@@ -261,6 +308,10 @@ export class FeatureDialog {
   private async ok() {
     const d = this.detail;
     if (!d) return;
+    if (this.suggest.size) {
+      await this.suggestions();
+      if (this.detail !== d) return;
+    }
     const changes = this.changes();
     if (this.created && this.host.source() !== this.created.original) {
       this.say("The file changed while this dialog was open, so nothing was added. Cancel and try again.", true);

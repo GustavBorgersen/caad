@@ -30,6 +30,48 @@ export interface PointerTool {
  * the sketch's own coordinates, for regions(sk1, ...)). */
 export type Pick = { kind: "face" | "edge" | "region"; index: number; type: string; point: [number, number, number]; sketch?: string; at?: [number, number] };
 
+/** A 4×4 row-major matrix as three's. */
+export const matrix4 = (m: number[]) => new THREE.Matrix4().set(...(m as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number]));
+/** A three matrix as 16 numbers, row-major. */
+export const rowMajor = (m: THREE.Matrix4) => m.clone().transpose().toArray();
+const isIdentity = (m: number[]) => m.every((v, i) => Math.abs(v - (i % 5 === 0 ? 1 : 0)) < 1e-9);
+
+/** The mesh with each part moved by its placement (a copy; the same mesh when nothing moves). */
+function placeMesh(mesh: Mesh, placements: Record<string, number[]>): Mesh {
+  const moved = (mesh.parts ?? []).filter((p) => p.name && placements[p.name] && !isIdentity(placements[p.name]));
+  if (!moved.length) return mesh;
+  const positions = mesh.positions.slice();
+  const edges = mesh.edges.slice();
+  const apply = (m: number[], src: Float32Array, dst: Float32Array, from: number, to: number) => {
+    for (let v = from; v < to; v++) {
+      const x = src[3 * v], y = src[3 * v + 1], z = src[3 * v + 2];
+      dst[3 * v] = m[0] * x + m[1] * y + m[2] * z + m[3];
+      dst[3 * v + 1] = m[4] * x + m[5] * y + m[6] * z + m[7];
+      dst[3 * v + 2] = m[8] * x + m[9] * y + m[10] * z + m[11];
+    }
+  };
+  for (const p of moved) {
+    const m = placements[p.name!];
+    let lo = Infinity, hi = -1; // a part's vertices come one after the other
+    for (let f = p.faces[0]; f < p.faces[0] + p.faces[1]; f++) {
+      const [start, count] = mesh.faces[f];
+      for (let i = start; i < start + count; i++) { lo = Math.min(lo, mesh.indices[i]); hi = Math.max(hi, mesh.indices[i]); }
+    }
+    if (hi >= 0) apply(m, mesh.positions, positions, lo, hi + 1);
+    for (let e = p.edges[0]; e < p.edges[0] + p.edges[1]; e++) {
+      const src = mesh.edges[e].points, dst = new Float32Array(src.length);
+      apply(m, src, dst, 0, src.length / 3);
+      edges[e] = { ...mesh.edges[e], points: dst };
+    }
+  }
+  const box = new THREE.Box3();
+  const grow = (a: Float32Array) => { for (let i = 0; i + 2 < a.length; i += 3) box.expandByPoint(new THREE.Vector3(a[i], a[i + 1], a[i + 2])); };
+  grow(positions);
+  for (const e of edges) grow(e.points);
+  const bbox = box.isEmpty() ? mesh.bbox : [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z];
+  return { ...mesh, positions, edges, bbox };
+}
+
 // Colours come from the theme's tokens (docs/10-visual-system.md), read again when the theme changes.
 const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THREE.Color(b), t);
 function palette() {
@@ -67,7 +109,11 @@ export class Viewer {
   private sun = new THREE.DirectionalLight(0xffffff, 1.6);
   private faces: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> | null = null;
   private edges: THREE.LineSegments<THREE.BufferGeometry, THREE.LineBasicMaterial> | null = null;
-  private data: Mesh | null = null;
+  private data: Mesh | null = null; // as shown: each part where its placement puts it
+  private drawn: Mesh | null = null; // as the kernel tessellated it: each part where it was drawn
+  private placements: Record<string, number[]> = {};
+  /** Handles drawn in the view that aren't part of the model: left out of renders. */
+  readonly overlays = new THREE.Group();
   private faceOfTriangle = new Uint32Array(0);
   private faceVertices: [number, number][] = []; // [first vertex, last vertex] per face
   private facePart = new Uint8Array(0); // each face's part, in the order of mesh.parts
@@ -119,17 +165,21 @@ export class Viewer {
     const sun = this.sun;
     sun.position.set(1, -1, 2);
     this.camera.add(sun); // light follows the camera, so every side is readable
-    this.scene.add(this.camera);
+    this.scene.add(this.camera, this.overlays);
     new ResizeObserver(() => this.resize()).observe(el);
     this.bindPointer();
     this.resize();
   }
 
-  /** Show a new mesh. `fit` re-frames the camera (new part); otherwise the view stays put (rebuild). */
-  setMesh(mesh: Mesh | null, fit: boolean, preview = false) {
+  /** Show a new mesh. `fit` re-frames the camera (new part); otherwise the view stays put (rebuild). `placements`:
+   * where mates put the parts (docs/08), each part's faces and edges moved by its matrix; picks keep their indices. */
+  setMesh(drawn: Mesh | null, fit: boolean, preview = false, placements: Record<string, number[]> = {}) {
     for (const obj of [this.faces, this.edges]) if (obj) { this.scene.remove(obj); obj.geometry.dispose(); obj.material.dispose(); }
     this.clearMarkedEdges();
     this.faces = this.edges = null;
+    this.drawn = drawn;
+    this.placements = placements;
+    const mesh = drawn && placeMesh(drawn, placements);
     this.data = mesh;
     this.hovered = null;
     this.selection = [];
@@ -157,7 +207,7 @@ export class Viewer {
     }));
     // A preview: the faces that weren't there before the edited feature are drawn in the preview colour.
     this.fresh = new Set();
-    if (preview && this.previewBase) mesh.faces.forEach((_, f) => { if (!this.previewBase!.has(faceKey(mesh, f))) this.fresh.add(f); });
+    if (preview && this.previewBase) drawn!.faces.forEach((_, f) => { if (!this.previewBase!.has(faceKey(drawn!, f))) this.fresh.add(f); });
 
     const segs: number[] = [], edgeOfSeg: number[] = [];
     this.edgeVertices = mesh.edges.map((e, i) => {
@@ -180,6 +230,52 @@ export class Viewer {
     this.recolor();
     if (fit) this.fit(mesh.bbox);
     this.render();
+  }
+
+  /** Move the parts (while dragging): the same faces and edges, each part where `placements` puts it. */
+  setPlacements(placements: Record<string, number[]>) {
+    this.placements = placements;
+    if (!this.drawn || !this.faces || !this.edges) return;
+    const mesh = placeMesh(this.drawn, placements);
+    this.data = mesh;
+    this.faces.geometry.setAttribute("position", new THREE.BufferAttribute(mesh.positions, 3));
+    this.faces.geometry.computeVertexNormals();
+    this.faces.geometry.computeBoundingSphere();
+    const segs = this.edges.geometry.getAttribute("position") as THREE.BufferAttribute;
+    mesh.edges.forEach((e, i) => {
+      let v = this.edgeVertices[i][0];
+      for (let k = 0; k + 5 < e.points.length; k += 3, v += 2) {
+        segs.setXYZ(v, e.points[k], e.points[k + 1], e.points[k + 2]);
+        segs.setXYZ(v + 1, e.points[k + 3], e.points[k + 4], e.points[k + 5]);
+      }
+    });
+    segs.needsUpdate = true;
+    this.edges.geometry.computeBoundingSphere();
+    this.updateMarkedEdges();
+    this.render();
+  }
+
+  /** A part where it is shown, in the coordinates of `frame` (world): its box, and how far out from Z it reaches. */
+  partIn(name: string, frame: THREE.Matrix4): { box: THREE.Box3; radius: number } {
+    const d = this.data, p = d?.parts?.[this.partNames.indexOf(name)];
+    const inverse = frame.clone().invert(), box = new THREE.Box3(), v = new THREE.Vector3();
+    let radius = 0;
+    if (d && p) for (let f = p.faces[0]; f < p.faces[0] + p.faces[1]; f++) {
+      const [lo, hi] = this.faceVertices[f];
+      for (let k = lo; k <= hi; k++) {
+        box.expandByPoint(v.fromArray(d.positions, 3 * k).applyMatrix4(inverse));
+        radius = Math.max(radius, Math.hypot(v.x, v.y));
+      }
+    }
+    return { box: box.isEmpty() ? new THREE.Box3(new THREE.Vector3(), new THREE.Vector3()) : box, radius };
+  }
+
+  /** The ray from the camera through the pointer. */
+  ray(ev: PointerEvent): THREE.Ray {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.camera.updateMatrixWorld();
+    this.raycaster.setFromCamera(new THREE.Vector2(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1), this.camera);
+    return this.raycaster.ray.clone();
   }
 
   /** A dialog opened on the shown part: its later previews colour what they add or change. Null: no preview. */
@@ -440,7 +536,7 @@ export class Viewer {
 
   /** The camera's direction and up, for the view cube. */
   get orientation(): { quaternion: THREE.Quaternion } { return { quaternion: this.camera.quaternion }; }
-  onView(f: () => void) { this.viewListeners.add(f); }
+  onView(f: () => void): () => void { this.viewListeners.add(f); return () => { this.viewListeners.delete(f); }; }
 
   /** Repaint with the theme's colours. */
   private retheme() {
@@ -493,7 +589,9 @@ export class Viewer {
     cam.updateMatrixWorld();
     const res = this.lineResolution.clone();
     this.lineResolution.set(width, height);
+    this.overlays.visible = false; // the drag handles aren't part of the model
     offscreen.render(this.scene, cam);
+    this.overlays.visible = true;
     this.lineResolution.copy(res);
     this.scene.remove(cam);
     this.camera.add(this.sun);
@@ -621,6 +719,7 @@ export class Viewer {
 
   /** Where a point in the scene is on the canvas, in CSS pixels from its top left. */
   toScreen(at: THREE.Vector3): { x: number; y: number } {
+    this.camera.updateMatrixWorld(); // also right after a camera move, before the next render
     const p = at.clone().project(this.camera);
     const el = this.renderer.domElement;
     return { x: ((p.x + 1) / 2) * el.clientWidth, y: ((1 - p.y) / 2) * el.clientHeight };
@@ -725,6 +824,7 @@ export class Viewer {
     this.lineResolution.set(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    for (const f of this.viewListeners) f();
     this.render();
   }
 
