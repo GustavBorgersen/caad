@@ -29,6 +29,7 @@ export type Feature = {
   refs: string[]; // names of earlier features it uses
   part: string | null; // the part whose block holds it (docs/08)
   mate?: { type: string; a: string | null; b: string | null }; // a mate or place row: the parts it names (docs/08)
+  on?: string | null; // a sketch or plane: the part whose face it is on (none for XY, XZ, YZ)
   implicit?: boolean; // a sketch that adds its faces to the pending ones
   constrained?: boolean; // a constrained sketch (opens in the sketch editor; plain ones are converted first)
   points?: number; // a constrained sketch's drawn points: where points(sketch) puts holes
@@ -97,6 +98,7 @@ export type SketchModel = {
   dof?: number; conflicting: string[]; problem?: string; error?: { line?: number; message: string };
   c: string; statements: SketchStatement[];
   plane?: string; name?: string; // from sketchOpen
+  on?: string | null; // from sketchOpen: the part whose face it is on
   params?: { name: string; value: number }[]; // from sketchOpen: the part's numeric parameters
 };
 /** A statement of the sketch's block; `call`: a c.<method>(...) call's arguments as code. */
@@ -114,14 +116,15 @@ export type SketchAction =
   | { op: "move"; points: Record<string, [number, number]>; circles?: Record<string, number> }
   | { op: "delete"; entities: string[]; constraints: string[] };
 
-export type SketchOutline = { name: string; index: number; edges: { points: Float32Array }[]; points: number[] /* drawn points, x y z… */;
+/** A sketch no feature uses yet, as drawn; the view shows it where the part it is `on` is now (docs/08). */
+export type SketchOutline = { name: string; index: number; on?: string | null; edges: { points: Float32Array }[]; points: number[] /* drawn points, x y z… */;
   /** Its regions, to select in the view (`at`: a point inside, in the sketch's own coordinates, for regions()). */
   regions?: { at: [number, number]; triangles: number[]; lines: number[] }[] };
 /** A region of a sketch, to pick in the view: `at` is a point inside it in the sketch's coordinates (for regions()). */
 export type SketchRegion = { at: [number, number]; selected: boolean; triangles: number[] /* x y z per corner */; lines: number[] /* segments */ };
 export type SketchRegions = { name: string | null; regions: SketchRegion[] };
-/** A plane feature as a square: 4 corners, x y z… */
-export type PlaneOutline = { name: string; index: number; corners: number[] };
+/** A plane feature as a square: 4 corners, x y z… As drawn, `on` as for a sketch. */
+export type PlaneOutline = { name: string; index: number; on?: string | null; corners: number[] };
 
 export type BuildResult = {
   ok: boolean;
@@ -194,7 +197,7 @@ export type Selector = { expr: string; fragile: boolean };
 export type SelectInfo = { items: SelectedItem[]; selectors: Selector[]; gen: number };
 
 type Waiter = { resolve: (r: any) => void; reject: (e: Error) => void };
-type PendingBuild = Waiter & { src: string; filename: string; upto: number | null };
+type PendingBuild = Waiter & { src: string; filename: string; upto: number | null; editing: number | null };
 
 export class Kernel {
   private worker = new Worker(new URL("./kernel.worker.ts", import.meta.url), { type: "module", name: SITE_ROOT }); // see site.ts
@@ -225,10 +228,10 @@ export class Kernel {
   }
 
   /** Build a part (up to feature `upto`). Resolves null if a newer request replaced this one. */
-  build(src: string, filename: string, upto: number | null = null): Promise<BuildResult | null> {
+  build(src: string, filename: string, upto: number | null = null, editing: number | null = null): Promise<BuildResult | null> {
     return new Promise((resolve, reject) => {
       this.pendingBuild?.resolve(null);
-      this.pendingBuild = { src, filename, upto, resolve, reject };
+      this.pendingBuild = { src, filename, upto, editing, resolve, reject };
       if (!this.buildInflight) this.sendBuild();
     });
   }
@@ -370,6 +373,17 @@ export class Kernel {
     return (await this.call<{ value: boolean | null }>("mate_reverse", [type, a, b])).value ?? null;
   }
 
+  /** Source where an extrude, revolve or hole of a sketch on another part that has moved is brought there (onto(), docs/08);
+   * `was`: the source before a change (null: a new feature). */
+  async placeOnto(src: string, index: number, was: string | null): Promise<string> {
+    return (await this.call<{ value: string }>("place_onto", [src, index, was])).value;
+  }
+
+  /** An edge of `part` as code for a sketch on part `on`, where the view shows it. */
+  async ontoExpr(expr: string, part: string | null, on: string | null): Promise<string> {
+    return (await this.call<{ value: string }>("onto_expr", [expr, part ?? "", on ?? ""])).value;
+  }
+
   /** Source where the mate in row `index` has replaced a Fastened mate between the same parts; its row now, and the rows that went. */
   replaceFastened(src: string, index: number): Promise<{ src: string; index: number; removed: number[] }> {
     return this.call("replace_fastened", [src, index]);
@@ -431,6 +445,6 @@ export class Kernel {
     const id = this.nextId++;
     const done = () => { this.buildInflight = false; this.sendBuild(); };
     this.waiting.set(id, { resolve: (r) => { done(); p.resolve(r); }, reject: (e) => { done(); p.reject(e); } });
-    this.worker.postMessage({ id, type: "run", src: p.src, filename: p.filename, upto: p.upto });
+    this.worker.postMessage({ id, type: "run", src: p.src, filename: p.filename, upto: p.upto, editing: p.editing });
   }
 }

@@ -34,7 +34,8 @@ export type Pick = { kind: "face" | "edge" | "region"; index: number; type: stri
 export const matrix4 = (m: number[]) => new THREE.Matrix4().set(...(m as [number, number, number, number, number, number, number, number, number, number, number, number, number, number, number, number]));
 /** A three matrix as 16 numbers, row-major. */
 export const rowMajor = (m: THREE.Matrix4) => m.clone().transpose().toArray();
-const isIdentity = (m: number[]) => m.every((v, i) => Math.abs(v - (i % 5 === 0 ? 1 : 0)) < 1e-9);
+/** A placement that moves nothing. */
+export const isIdentity = (m: number[]) => m.every((v, i) => Math.abs(v - (i % 5 === 0 ? 1 : 0)) < 1e-9);
 
 /** The mesh with each part moved by its placement (a copy; the same mesh when nothing moves). */
 function placeMesh(mesh: Mesh, placements: Record<string, number[]>): Mesh {
@@ -232,9 +233,35 @@ export class Viewer {
     this.render();
   }
 
-  /** Move the parts (while dragging): the same faces and edges, each part where `placements` puts it. */
+  /** Where a part is shown relative to where it was drawn; null when it hasn't moved (or there is no part). */
+  placement(part: string | null | undefined): THREE.Matrix4 | null {
+    const m = part ? this.placements[part] : null;
+    return m && !isIdentity(m) ? matrix4(m) : null;
+  }
+
+  /** Points as drawn (x y z…) where the part they are on is shown. */
+  private placed<T extends number[] | Float32Array>(points: T, on: string | null | undefined): T {
+    const m = this.placement(on);
+    if (!m) return points;
+    const out = points.slice() as T, v = new THREE.Vector3();
+    for (let i = 0; i + 2 < out.length; i += 3) v.fromArray(points, i).applyMatrix4(m).toArray(out, i);
+    return out;
+  }
+
+  /** A sketch plane on part `on`, as drawn, where the part is shown. */
+  placedPlane(plane: SketchPlane, on: string | null | undefined): SketchPlane {
+    const m = this.placement(on);
+    if (!m) return plane;
+    const turn = (d: number[]) => new THREE.Vector3(...d).transformDirection(m).toArray();
+    return { origin: this.placed(plane.origin, on), x: turn(plane.x), y: turn(plane.y), z: turn(plane.z) };
+  }
+
+  /** Move the parts (while dragging): the same faces and edges, each part where `placements` puts it, and the
+   * sketches and planes on them. */
   setPlacements(placements: Record<string, number[]>) {
     this.placements = placements;
+    if (this.lastSketches.some((s) => s.on)) this.setSketches(this.lastSketches, false);
+    if (this.lastPlanes?.some((p) => p.on)) this.setPlanes(this.lastPlanes);
     if (!this.drawn || !this.faces || !this.edges) return;
     const mesh = placeMesh(this.drawn, placements);
     this.data = mesh;
@@ -341,7 +368,7 @@ export class Viewer {
     this.sketchLines = this.sketchPoints = null;
     this.regionFills = [];
     for (const s of sketches) for (const r of s.regions ?? []) {
-      const fill = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(r.triangles, 3)),
+      const fill = new THREE.Mesh(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(this.placed(r.triangles, s.on), 3)),
         new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
       fill.renderOrder = 2; // on top of the part (a sketch often lies on it), under the sketch's lines
       fill.userData = { sketch: s.name, at: r.at, index: this.regionFills.length };
@@ -357,7 +384,7 @@ export class Viewer {
     });
     if (this.hovered?.kind === "region") this.hovered = null;
     this.paintRegions();
-    const dots = sketches.flatMap((s) => s.points ?? []);
+    const dots = sketches.flatMap((s) => this.placed(s.points ?? [], s.on));
     if (dots.length) { // drawn points (where holes can go)
       const geo = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(dots, 3));
       this.sketchPoints = new THREE.Points(geo, new THREE.PointsMaterial({ color: COLORS.sketch, size: 7, sizeAttenuation: false, depthTest: false }));
@@ -365,7 +392,10 @@ export class Viewer {
       this.scene.add(this.sketchPoints);
     }
     const segs: number[] = [];
-    for (const s of sketches) for (const e of s.edges) for (let k = 0; k + 5 < e.points.length; k += 3) segs.push(...e.points.subarray(k, k + 6));
+    for (const s of sketches) for (const e of s.edges) {
+      const points = this.placed(e.points, s.on);
+      for (let k = 0; k + 5 < points.length; k += 3) segs.push(...points.subarray(k, k + 6));
+    }
     if (segs.length) {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(segs), 3));
@@ -400,7 +430,8 @@ export class Viewer {
     }
     if (planes?.length) {
       const tris: number[] = [], segs: number[] = [], axes = { X: [] as number[], Y: [] as number[] }, labels: THREE.Sprite[] = [];
-      for (const { corners: c } of planes) {
+      for (const { corners, on } of planes) {
+        const c = this.placed(corners, on);
         const p = (i: number) => c.slice(3 * i, 3 * i + 3);
         tris.push(...p(0), ...p(1), ...p(2), ...p(0), ...p(2), ...p(3));
         for (let i = 0; i < 4; i++) segs.push(...p(i), ...p((i + 1) % 4));

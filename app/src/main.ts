@@ -22,7 +22,7 @@ import { focusedFeature, focusedPart, markCursor, renderParts, renderTimeline, t
 import { makeTools } from "./tools";
 import { ask, esc, inlineName, lastMessage, menu, message, mountMessages, popover, shortcutSheet, type MenuItem, type MenuSection } from "./ui";
 import { ViewCube } from "./viewcube";
-import { matrix4, rowMajor, Viewer, type Pick } from "./viewer";
+import { isIdentity, matrix4, rowMajor, Viewer, type Pick } from "./viewer";
 import * as THREE from "three";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -53,6 +53,7 @@ const state = {
   failed: new Set<string>(), // parts whose last build this session failed
   agent: new Map<string, Set<string>>(), // per file: the text of the features the agent changed, until you change the file
   active: null as number | null, // the feature being edited (dialog or sketch)
+  editing: null as number | null, // the same for one in the saved file: the parts show where they were when it was made (docs/08)
   cursorFeature: null as number | null, // the feature the cursor in the code is in
   cursorLine: null as number | null, // the line it is on, while the code has the focus
   timelineStale: false, // a build came in while a row's name was being typed: redraw the timeline after it
@@ -103,7 +104,7 @@ async function rebuild(): Promise<BuildResult | null> {
   if (!state.path.endsWith(".py")) { showNotPart(); return null; }
   const t = performance.now();
   let r: BuildResult | null;
-  try { r = await kernel.build(editor.text, state.path, state.upto); }
+  try { r = await kernel.build(editor.text, state.path, state.upto, state.editing); }
   catch (e) { say("Kernel error: " + (e as Error).message, true); return null; }
   if (!r) return null; // replaced by a newer build
   state.result = r;
@@ -656,7 +657,7 @@ const featureDialog = new FeatureDialog($("feature-panel"), {
   source: () => editor.text,
   async preview(src, upto) {
     if (!featureDialog.open) return null; // never replace the rebuild of the saved code
-    const r = await kernel.build(src, state.path!, upto);
+    const r = await kernel.build(src, state.path!, upto, upto); // the parts as they were when it was made (docs/08)
     if (!r || !featureDialog.open) return null; // replaced by a newer build, or the dialog closed meanwhile
     state.result = { ...r, preview: true }; // what the view shows, so picking edges for the dialog works
     viewer.setMesh(r.mesh, false, true, r.assembly?.placements);
@@ -686,7 +687,7 @@ const featureDialog = new FeatureDialog($("feature-panel"), {
   selection: (kind) => (kind === "any" ? selectedOne() : selected(kind)),
   regions(r, toggle) {
     if (regionPicker) { regionPicker.dispose(); if (viewer.tool === regionPicker) viewer.tool = null; }
-    regionPicker = r ? new RegionPicker(viewer, r.regions, toggle) : null;
+    regionPicker = r ? new RegionPicker(viewer, r.regions, toggle, viewer.placement(state.result?.timeline?.features.find((f) => f.kind === "sketch" && f.name === r.name)?.on)) : null;
     if (regionPicker) viewer.tool = regionPicker;
   },
 });
@@ -696,7 +697,7 @@ let editLabel = "Edit";
 function endEditing() {
   document.body.classList.remove("editing-feature");
   viewer.setPreviewBase(null);
-  state.active = null;
+  state.active = state.editing = null;
   updateHandle();
   refreshCommands();
 }
@@ -731,9 +732,10 @@ async function editFeature(f: Feature) {
 }
 
 /** Roll back to just before feature `index` of `src` and open its dialog (`src` unsaved: a new feature). */
-async function openDialog(src: string, index: number) {
+async function openDialog(src: string, index: number, preset?: Record<string, string>) {
   state.upto = index - 1;
   state.active = index;
+  state.editing = src === editor.text ? index : null;
   document.body.classList.add("editing-feature");
   setTab("timeline");
   const r = await rebuild(); // the features before it are the same in the saved file
@@ -747,7 +749,7 @@ async function openDialog(src: string, index: number) {
     rebuild();
     return;
   }
-  featureDialog.show(detail, src === editor.text ? undefined : src);
+  featureDialog.show(detail, src === editor.text ? undefined : src, preset);
   refreshCommands();
 }
 
@@ -802,7 +804,11 @@ async function addFeature(kind: AddKind) {
   catch (e) { say((e as Error).message, true); return; }
   editReturn = { ok: after === null ? null : after + 1, cancel: state.upto };
   editLabel = `${kind[0].toUpperCase()}${kind.slice(1)} added`;
-  await openDialog(ins.src, ins.index);
+  // A sketch on XY, XZ or YZ whose part has moved: added to it, the material would be away from the sketch (docs/08).
+  const sketch = /^(\w+)\.sketch$|^regions\((\w+)/.exec(params.to_extrude ?? params.profiles ?? "");
+  const drawn = sketch && feats.find((f) => f.kind === "sketch" && f.name === (sketch[1] ?? sketch[2]));
+  const at = drawn && !drawn.on && drawn.part ? state.result?.assembly?.placements[drawn.part] : null;
+  await openDialog(ins.src, ins.index, at && !isIdentity(at) ? { part: "<new>" } : undefined);
 }
 
 /** Delete a feature at once (unless a later one uses it), with Undo in the message. */
@@ -1247,6 +1253,7 @@ async function openSketch(src: string, index: number, label: string, ret: typeof
   sketchReturn = ret;
   sketchLabel = historyLabel;
   state.upto = index - 1;
+  state.editing = historyLabel === "Sketch added" ? null : index;
   clearSelection();
   await rebuild(); // the part before the sketch (the features before it are the same in the saved file)
   let model, plane;
@@ -1257,6 +1264,7 @@ async function openSketch(src: string, index: number, label: string, ret: typeof
   } catch (e) {
     say((e as Error).message, true);
     state.upto = ret.cancel;
+    state.editing = null;
     rebuild();
     return;
   }
@@ -1266,13 +1274,13 @@ async function openSketch(src: string, index: number, label: string, ret: typeof
   state.active = index;
   setTab("timeline");
   setMode("sketch");
-  sketcher.open(plane, label, size, { src, index, model });
+  sketcher.open(viewer.placedPlane(plane, model.on), label, size, { src, index, model }); // where its part is now (docs/08)
   showTimeline();
 }
 
 function closeSketch() {
   document.body.classList.remove("sketching");
-  state.active = null;
+  state.active = state.editing = null;
   setMode("part");
   sketchStatus();
 }

@@ -186,7 +186,7 @@ The kernel runs the file as today. Every part is built as drawn and the caad hel
 - **Each part has its own colour**, from a small palette of tokens (doc 10). The selection and hover colours stay the same for all parts (goal 8).
 - **The Timeline tab** lists the parts above the features, as the Files tree does, also a single one (changed 2026-12-03: a list from two parts left a design's only part unseen in the Timeline tab): colour, name, visibility (an eye), and later a pin for fixed. Hovering a part's row marks the whole part in the view; <kbd>F2</kbd>, a double-click or its menu renames it. Each feature row has a stripe in its part's colour; mate rows have a link icon and read `lid_hinge · Revolute box ↔ lid · 60°`.
 - **Hiding a part** is view state, not code: hidden parts aren't drawn or picked, and stay hidden for that file while the page is open.
-- **Sketching on a moved part:** the sketch editor shows the sketch where the part is now, while the sketch itself is stored relative to the part as drawn. Sketches, planes and previews are drawn with their part's placement.
+- **Sketching on a moved part:** see *Sketches on parts that move*.
 - **New part, or add to a part.** *Extrude* (and *Revolve*) get a *Part* field: *New part*, or one of the file's parts. Along with *Add* / *Remove* / *Intersect*, this answers the roadmap's "new part or add to part":
   - *New part* writes a new block;
   - adding to an earlier part writes `with <part>:`;
@@ -195,6 +195,52 @@ The kernel runs the file as today. Every part is built as drawn and the caad hel
   - *Fillet* and *Chamfer* go where their edges are: the part their selector names, also when the edges are changed in the dialog. Edges of two parts are refused (one fillet per part).
   - *Hole* gets a *Part* field (the parts made before it; no new part, it would have nothing to drill). A new hole drills the part of the face selected in the view, else the part its sketch is on (`BuildSketch(base.faces()…)`), else its sketch's block's; its sketch goes along when only the hole uses it.
   - *Mirror* has *Mirror* (a part), *Into* (*Itself*, or *New part* with a name, prefilled `<part>_mirrored`) and *About*: XY, XZ, YZ, the plane features, or a flat face selected in the view (*Use selection*: `Plane(<face selector>)`), which may be a face of another part. Into itself is `with base: mirror(about=…)` (the mirror image added to the part); a new part is `with BuildPart() as base_mirrored: mirror(base.part, about=…)`, a mirrored copy (left and right hand). A new mirror is about the selected flat face, of that face's part, else about YZ.
+
+## Sketches on parts that move
+
+Agreed 2026-12-08 ([#64](https://github.com/GustavBorgersen/caad/issues/64)). You open the lid, click its top face and draw on it where you see it; everything works as on a part that never moved.
+
+**1. A sketch belongs to the part whose face it is on.**
+
+- A new sketch on the box's face goes into the box's block (`with box:`), whichever part was made last. So does a plane made from a face, and a sketch on that plane is on the same part.
+- *Extrude* and *Revolve* default to that part, as *Hole* did already; *New part* and the other parts stay available. Extruding a part's own faces defaults to that part.
+- A new part drawn on such a sketch is fastened to the part (rule 2), also through a plane made from its face.
+- **A sketch on XY, XZ or YZ is on no part.** It stays put in space. Extrude defaults to the part whose block it is in, or to *New part* when that part has been moved.
+
+**2. What is on a part is shown where the part is now**: the sketch editor, sketches, their regions, planes and previews. The code stays relative to the part as drawn, so a sketch made on the open lid is the same code as one made on the closed lid.
+
+A new part drawn on the open lid is there from its first feature on: its `fastened(lid, knob)` row comes after it, but already holds in the feature's preview and when you roll back to before the row (only for `fastened` of two parts, when nothing else places the part yet).
+
+**3. A sketch on one part, extruded into another: you get what you see, and it is part of that part from then on.** With the lid open at 60°, a circle on the box extruded into the lid makes a cylinder on the box, where you drew it. It belongs to the lid and moves with it, also when it touches nothing: at 90° it has swung 30° along, and back at 60° it is where you drew it.
+
+The sketch stays on the box and the model is rebuilt from code, so the code has to say how the parts were placed when the feature was made:
+
+```python
+extrude(onto(lid, sk3.sketch, on=box, at={lid_hinge: 60}), amount=5)
+```
+
+"sk3, on the box, as the lid meets it with the hinge at 60°". CAAD writes it; the dialog shows just sk3. `at` has every mate between the two parts that can move (`(x, y)` for a Planar). It refers to the mate itself, so renaming the mate renames it here, and the mate can't be deleted, reversed or made another type while a feature remembers it. Parts that are as drawn relative to each other need no `onto()`.
+
+| | Considered | Why not |
+| :-- | :-- | :-- |
+| As drawn | The sketch as the parts were drawn (how it was) | The cylinder appears swung away from the sketch; for an inserted part, drawn anywhere, it has no meaning |
+| Live | The parts as they are placed at each build | The cylinder would stay on the box while the lid turns: moving would change the lid's shape (rule 1 of *The model*) |
+| **Remembered** | The mates' values when it was made; their geometry stays live | Chosen: it follows when the box gets bigger, and never when the lid moves |
+
+- The same for a Revolve (its axis comes along), a Hole (`points(onto(lid, sk3, …))`) and extruding another part's faces. A sketch on XY, XZ or YZ counts as on the fixed part.
+- Changing only the depth keeps the remembered values; choosing another part remembers the mates as they are then. A feature made as drawn stays as drawn until you choose its part again.
+- A Mirror about another part's face still uses that face as drawn.
+- It needs mates between the two parts; without them CAAD asks you to mate them first.
+- Editing such a sketch or feature later shows the parts at the remembered values, so that the sketch and what it makes line up, and puts them back after.
+- *Use* (another part's edges in a sketch) has the same problem and gets the same answer: `c.project(onto(box, lid.edges()…, on=lid, at={lid_hinge: 60}))`.
+
+**Editing a sketch made before a mate** shows its part as drawn: at that point in the timeline the mate doesn't exist yet.
+
+| Step | Contents |
+| :-- | :-- |
+| **a** (done 2026-12-08) | A sketch or plane goes into the part it is on; the defaults of Extrude and Revolve |
+| **b** (done 2026-12-08) | Everything on a part shown where the part is now |
+| **c** (done 2026-12-08) | `onto()`: extruding into another part, *Use* across parts |
 
 ## Outside CAAD
 

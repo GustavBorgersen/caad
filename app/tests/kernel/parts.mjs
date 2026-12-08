@@ -471,6 +471,194 @@ export_step(Compound(children=[_x, _y]), "/tmp/asm.step")
   });
 });
 
+// A sketch belongs to the part whose face it is on (docs/08, Sketches on parts that move, step a).
+describe("the part a sketch is on", () => {
+  const src = `from build123d import *
+from caad import fastened
+
+with BuildPart() as box:
+    Box(40, 30, 20)
+
+with BuildPart() as lid:
+    with BuildSketch(box.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk1:
+        Rectangle(40, 30)
+
+    extrude(sk1.sketch, amount=3)
+
+lid_fastened = fastened(box, lid)
+`;
+  const front = "box.faces().sort_by(Axis.Y)[0]";
+  const add = (s, kind, params) => { const r = call("insert_feature", s, null, kind, params); return { ...r, f: call("run", r.src).timeline.features[r.index] }; };
+  const partAt = (r, i) => call("run", r.src).timeline.features[i].part;
+
+  test("a sketch on the box's face goes into the box, and so does its extrude", () => {
+    const sk = add(src, "sketch", { plane: front, body: ["Circle(4)"] });
+    check(sk.src.endsWith(`lid_fastened = fastened(box, lid)\n\nwith box:\n    with BuildSketch(${front}, mode=Mode.PRIVATE) as sk2:\n        Circle(4)\n`) && sk.f.on === "box", "the sketch", sk.src);
+    const ex = add(sk.src, "extrude", { to_extrude: "sk2.sketch", amount: "5" });
+    check(ex.f.part === "box" && ex.f.status === "ok", "the extrude", ex.src);
+    check(call("read_feature", ex.src, ex.index).fields.find((f) => f.name === "part").expr === "box", "its dialog says box");
+    const other = call("patch_feature", ex.src, ex.index, "extrude", { part: "lid" });
+    check(partAt({ src: other }, ex.index) === "lid", "another part can still be chosen", other);
+  });
+
+  test("through a plane made from the face; a new part drawn there is fastened to it", () => {
+    const pl = add(src, "plane", { base: `Plane(${front})`, offset: "5" });
+    check(pl.f.part === "box" && pl.f.on === "box", "the plane", pl.src);
+    const sk = add(pl.src, "sketch", { plane: "pl1", body: ["Circle(4)"] });
+    check(sk.f.part === "box" && sk.f.on === "box", "a sketch on it", sk.src);
+    const ex = add(sk.src, "extrude", { to_extrude: "sk2.sketch", amount: "5" });
+    const made = call("patch_feature", ex.src, ex.index, "extrude", { part: "<new>", new_part: "knob" });
+    check(made.includes("knob_fastened = fastened(box, knob)") && call("run", made).ok, "a new part from it", made);
+  });
+
+  test("a new part on a moved one is there from its first feature on, before its Fastened row", () => {
+    const open = `${src.replace("import fastened", "import fastened, revolute").replace("lid_fastened = fastened(box, lid)", "lid_hinge = revolute(box.edges().group_by(Axis.Z)[-1].sort_by(Axis.Y)[-1], lid.edges().group_by(Axis.Z)[0].sort_by(Axis.Y)[-1], angle=60, reverse=True)")}
+with BuildPart() as knob:
+    with BuildSketch(lid.faces().sort_by(Axis.Z)[-1], mode=Mode.PRIVATE) as sk2:
+        Circle(4)
+
+    extrude(sk2.sketch, amount=5)
+
+knob_fastened = fastened(lid, knob)
+`;
+    const at = (r, part) => r.assembly.placements[part].map((v) => v.toFixed(6)).join();
+    const feats = run(open).timeline.features, extrude = feats.length - 2;
+    const all = run(open), before = run(open, extrude);
+    check(all.ok && at(all, "lid") !== at(all, "box") && at(all, "knob") === at(all, "lid"), "on the open lid", all.error);
+    check(before.ok && at(before, "knob") === at(all, "lid"), "also before its row", before.assembly);
+    const sk = run(open, extrude - 1).sketches[0];
+    check(sk.name === "sk2" && sk.on === "lid", "the sketch says what it is on", sk);
+    check(call("sketch_open", open.replace("        Circle(4)", "        with Constrained() as c:\n            pass").replace("import fastened", "import Constrained, fastened"), extrude - 1).on === "lid", "so does the editor's model");
+    const placed = open.replace("\nknob_fastened", "\nplace(knob, Location((50, 0, 0)))\nknob_fastened").replace("import fastened", "import place, fastened");
+    check(run(placed, extrude + 1).assembly.placements.knob[3] === 50, "a part that a place() row puts somewhere stays there until the mate");
+  });
+
+  test("a sketch on XY is on no part: it stays in the current one; a part's own faces extrude into it", () => {
+    const sk = add(src, "sketch", { plane: "Plane.XY", body: ["Circle(4)"] });
+    check(sk.f.part === "lid" && sk.f.on == null, "the sketch", sk.src);
+    check(add(sk.src, "extrude", { to_extrude: "sk2.sketch", amount: "5" }).f.part === "lid", "its extrude");
+    check(add(src, "extrude", { to_extrude: front, amount: "5" }).f.part === "box", "the box's face");
+  });
+});
+
+// A sketch on one part extruded into another that has moved (docs/08, Sketches on parts that move, rule 3).
+describe("onto: you get what you see, and it is part of that part from then on", () => {
+  const design = (angle = 60) => `from build123d import *
+from caad import revolute, Constrained
+
+with BuildPart() as box:
+    Box(40, 30, 20)
+
+with BuildPart() as lid:
+    with Locations((0, 0, 11)):
+        Box(40, 30, 2)
+
+lid_hinge = revolute(box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[-1], lid.edges().filter_by(Axis.X).group_by(Axis.Z)[0].sort_by(Axis.Y)[-1], angle=${angle}, reverse=True)
+`;
+  const front = "box.faces().sort_by(Axis.Y)[0]";
+  const sketch = (plane, body = "c.circle((5, 0), 3)", block = "box") => `\nwith ${block}:\n    with BuildSketch(${plane}, mode=Mode.PRIVATE) as sk1:\n        with Constrained() as c:\n            ${body}\n`;
+  /** As the dialog does it: a new feature, its changes, then the parts brought together. */
+  const add = (src, kind, params, changes) => {
+    const ins = call("insert_feature", src, null, kind, params);
+    return { index: ins.index, src: call("place_onto", call("patch_feature", ins.src, ins.index, kind, changes), ins.index) };
+  };
+  const close = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-5);
+  /** The middle of the lid's material outside its plate, where the view shows it. */
+  const shown = (src) => {
+    const r = run(src);
+    check(r.ok, "builds", r.error);
+    const s = call("snippet", "r = lid.part - Pos(0, 0, 11) * Box(40, 30, 2)\nc = r.center(CenterOf.MASS)\nprint(c.X, c.Y, c.Z)");
+    const [x, y, z] = (s.output ?? s.stdout ?? s).trim().split(/\s+/).map(Number), m = r.assembly.placements.lid;
+    return { drawn: [x, y, z], at: [0, 4, 8].map((k) => m[k] * x + m[k + 1] * y + m[k + 2] * z + m[k + 3]) };
+  };
+  const to = (src, angle) => src.replace(/angle=\d+/, `angle=${angle}`);
+
+  test("a circle on the box, extruded into the open lid: there, and it moves with the lid", () => {
+    const base = design() + sketch(front);
+    run(base);
+    const ex = add(base, "extrude", { to_extrude: "sk1.sketch", amount: "5" }, { part: "lid" });
+    check(ex.src.includes("extrude(onto(lid, sk1.sketch, on=box, at={lid_hinge: 60}), amount=5)") && /from caad import .*onto/.test(ex.src), "the code", ex.src);
+    const at60 = shown(ex.src), at90 = shown(to(ex.src, 90));
+    check(close(at60.at, [0, -17.5, 5]), "in front of the box's face, where it was drawn", at60);
+    check(close(at90.drawn, at60.drawn) && !close(at90.at, at60.at), "at 90 it has swung along: the lid's shape is the same", at90);
+    check(close(shown(to(ex.src, 60)).at, [0, -17.5, 5]), "back at 60 it is back");
+    check(close(shown(ex.src.replace("Box(40, 30, 20)", "Box(40, 34, 20)")).at.slice(2), [5]) && shown(ex.src.replace("Box(40, 30, 20)", "Box(40, 34, 20)")).at[1] < -19, "a deeper box: it follows the face");
+  });
+
+  test("the dialog sees the plain sketch; editing keeps the remembered angle and shows the parts so", () => {
+    const base = design() + sketch(front);
+    const ex = add(base, "extrude", { to_extrude: "sk1.sketch", amount: "5" }, { part: "lid" });
+    const later = to(ex.src, 90), f = call("read_feature", later, ex.index);
+    check(f.fields.find((x) => x.name === "to_extrude").expr === "sk1.sketch" && f.label === "Extrude sk1, 5 mm", "the fields and label", f);
+    const edit = (src, changes) => call("place_onto", call("patch_feature", src, ex.index, "extrude", changes), ex.index, src);
+    check(edit(later, { amount: "8" }).includes("at={lid_hinge: 60}), amount=8)"), "another depth: still 60", edit(later, { amount: "8" }));
+    check(edit(later, { dir: "-sk1.sketch.faces()[0].normal_at()" }).includes("dir=-onto(lid, sk1.sketch, on=box, at={lid_hinge: 60}).faces()"), "the other way: the direction comes along");
+    const back = edit(later, { part: "box" });
+    check(!back.includes("onto(lid") && run(back).ok, "back into the box: plain", back);
+    check(edit(back, { part: "lid" }).includes("at={lid_hinge: 90}"), "into the lid again: as the lid is now");
+    const angle = (editing) => call("run", later, "design.py", ex.index, editing).assembly.mates[0].value;
+    check(angle(undefined) === 90 && angle(ex.index) === 60 && angle(ex.index - 1) === 60, "editing the feature or its sketch shows the lid at 60");
+  });
+
+  test("closed or as drawn: no onto(); a feature that was as drawn stays so", () => {
+    const base = design(0) + sketch(front);
+    const ex = add(base, "extrude", { to_extrude: "sk1.sketch", amount: "5" }, { part: "lid" });
+    check(!ex.src.includes("onto("), "closed", ex.src);
+    const open = to(ex.src, 60);
+    check(!call("place_onto", call("patch_feature", open, ex.index, "extrude", { amount: "7" }), ex.index, open).includes("onto("), "edited with the lid open");
+    const made = add(design() + sketch(front), "extrude", { to_extrude: "sk1.sketch", amount: "5" }, { part: "<new>", new_part: "knob" });
+    check(!made.src.includes("onto(") && run(made.src).ok, "a new part", made.src);
+  });
+
+  test("holes, revolves, faces and a sketch on XY", () => {
+    const holes = add(design() + sketch("box.faces().sort_by(Axis.Z)[-1]", "c.point(0, 13)"), "hole", { kind: "Hole", locations: "*points(sk1)", radius: "2" }, { part: "lid" });
+    check(holes.src.includes("points(onto(lid, sk1, on=box, at={lid_hinge: 60})") && run(holes.src).ok, "a hole", holes.src);
+    check(call("read_feature", holes.src, holes.index).fields.find((f) => f.name === "locations").expr === "*points(sk1)", "its dialog");
+    const turned = add(design() + sketch("Plane.XZ", "c.circle((30, 0), 3)"), "revolve", { profiles: "sk1.sketch" }, { part: "lid" });
+    check(turned.src.includes("axis=onto(lid, Axis.Z, on=box, at={lid_hinge: 60})"), "a revolve's axis comes along", turned.src);
+    check(close(shown(turned.src).at, [0, 0, 0]), "a ring around the box, on no part's face: in space, where you see it", shown(turned.src));
+    const face = add(design(), "extrude", { to_extrude: front, amount: "5" }, { part: "lid" });
+    check(face.src.includes(`extrude(onto(lid, ${front}, on=box, at={lid_hinge: 60}), amount=5)`) && close(shown(face.src).at, [0, -17.5, 0]), "the box's face", face.src);
+  });
+
+  test("a planar mate remembers x and y; without mates it asks for one", () => {
+    const planar = design().replace("import revolute", "import planar, revolute").replace(/lid_hinge = .*/, "lid_hinge = planar(box.faces().sort_by(Axis.Z)[-1], lid.faces().sort_by(Axis.Z)[0], x=12, y=-3)");
+    const ex = add(planar + sketch(front), "extrude", { to_extrude: "sk1.sketch", amount: "5" }, { part: "lid" });
+    check(ex.src.includes("at={lid_hinge: (12, -3)}") && close(shown(ex.src).at, [0, -17.5, 5]), "planar", shown(ex.src));
+    const free = design().replace("import revolute", "import place, revolute").replace(/lid_hinge = .*/, "place(lid, Location((0, 0, 30)))") + sketch(front);
+    let message = "";
+    try { add(free, "extrude", { to_extrude: "sk1.sketch", amount: "5" }, { part: "lid" }); } catch (e) { message = String(e); }
+    check(message.includes("mate them first"), "no mates", message);
+  });
+
+  test("Use: an edge of the open lid in a sketch on the box, where you see it", () => {
+    run(design());
+    const edge = "lid.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[0]";
+    check(call("onto_expr", edge, "lid", "box") === `onto(box, ${edge}, on=lid, at={lid_hinge: 60})`, "on the box's face");
+    check(call("onto_expr", edge, "lid", "") === `onto(box, ${edge}, on=lid, at={lid_hinge: 60})`, "on XY");
+    check(call("onto_expr", front, "box", "box") === front, "its own edge");
+    const src = design() + sketch(front, "pass");
+    const index = run(src).timeline.features.findIndex((f) => f.kind === "sketch");
+    call("sketch_open", src, index);
+    const r = call("sketch_action", src, index, [{ op: "add", kind: "project", args: [call("onto_expr", edge, "lid", "box")] }]);
+    check(!r.model.error && /from caad import .*onto/.test(r.src) && run(r.src).ok, "in the sketch", r.model.error ?? r.src);
+    const line = call("snippet", "e = onto(box, " + edge + ", on=lid, at={lid_hinge: 60}).center()\nprint(e.Y, e.Z)");
+    const [y, z] = (line.output ?? line.stdout ?? line).trim().split(/\s+/).map(Number), m = run(r.src).assembly.placements.lid;
+    check(close([y, z], [m[5] * -15 + m[6] * 12 + m[7], m[9] * -15 + m[10] * 12 + m[11]]), "where the lid's edge is", [y, z]);
+    check(r.model.entities.some((e) => e.reference), "a reference in the sketch", r.model.entities);
+  });
+
+  test("the mate it remembers can be renamed, not deleted, changed in type or reversed", () => {
+    const ex = add(design() + sketch(front), "extrude", { to_extrude: "sk1.sketch", amount: "5" }, { part: "lid" });
+    const i = run(ex.src).timeline.features.findIndex((f) => f.kind === "mate");
+    const refused = (fn) => { try { fn(); return false; } catch { return true; } };
+    check(call("rename_feature", ex.src, i, "hinge").includes("at={hinge: 60}"), "renamed");
+    check(refused(() => call("delete_feature", ex.src, i)), "deleted");
+    check(refused(() => call("patch_feature", ex.src, i, "mate", { type: "slider" })) && refused(() => call("patch_feature", ex.src, i, "mate", { reverse: null })), "type and reverse");
+    check(call("patch_feature", ex.src, i, "mate", { angle: "20" }).includes("angle=20"), "its angle can");
+  });
+});
+
 // Mates (docs/08, the MVP of step 8): rows between part blocks, the run's assembly, the dialog, inserting, dragging.
 describe("mates", () => {
   const two = `from build123d import *
