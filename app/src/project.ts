@@ -1,6 +1,7 @@
 // The folder you open is a workspace: a local folder (File System Access API: Chrome, Edge, Brave with its flag on) or the bundled
 // examples (in memory, so the site works without opening anything). Projects are folders in it with a
 // pyproject.toml that has a [tool.caad] table; each has designs/, imports/ (STEP files to insert), exports/, print/ (docs/07, docs/08).
+import { partColors } from "./colors";
 
 export interface Workspace {
   readonly name: string;
@@ -33,7 +34,7 @@ export type Snapshot = { path: string; files: { path: string; data: Uint8Array }
 export type ScannedFile = { path: string; text?: string };
 export type FileKind = "design" | "shared" | "import" | "export" | "print";
 /** A design (docs/08) has `parts`: the names of its `with BuildPart() as <name>:` blocks, in file order. */
-export type ProjectFile = { path: string; kind: FileKind; parts?: string[] };
+export type ProjectFile = { path: string; kind: FileKind; parts?: string[]; colors?: Record<string, string> };
 export type ProjectInfo = { root: string; name: string; files: ProjectFile[] };
 /** The workspace's projects, and build123d designs that are in none (`loose`). */
 export type WorkspaceIndex = { projects: ProjectInfo[]; loose: ProjectFile[] };
@@ -96,7 +97,7 @@ export function indexWorkspace(files: ScannedFile[], workspaceName: string): Wor
     else if (EXPORTS.test(f.path)) kind = "export";
     else if (PRINT.test(f.path) || rel.startsWith("print/")) kind = root === undefined ? null : "print";
     if (!kind) continue;
-    const pf: ProjectFile = kind === "design" ? { path: f.path, kind, parts: solidParts(f.text ?? "") } : { path: f.path, kind };
+    const pf: ProjectFile = kind === "design" ? { path: f.path, kind, parts: solidParts(f.text ?? ""), colors: partColors(f.text ?? "") } : { path: f.path, kind };
     if (root === undefined) loose.push(pf);
     else projects.get(root)!.files.push(pf);
   }

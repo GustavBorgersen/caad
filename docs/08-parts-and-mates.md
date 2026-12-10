@@ -184,7 +184,10 @@ The kernel runs the file as today. Every part is built as drawn and the caad hel
 
 ### The view and the panels
 
-- **Each part has its own colour**, from a small palette of tokens (doc 10). The selection and hover colours stay the same for all parts (goal 8).
+- **Each part has its own colour**, from a palette of ten (doc 10), in order. The selection and hover colours stay the same for all parts (goal 8).
+- **Colours** (decided 2026-12-10): a click on a part's swatch in the parts list (or *Colour…* in its menu) offers the palette, *Automatic* and *Custom…*. The choice is code, a row after the part's block: `color(lid, "hotpink")` (a CSS colour name or `#rrggbb`). It is no timeline row (the swatch shows it), it carries into STEP exports, and `caad.color` works outside CAAD too. Palette names show in the theme's tuned colour.
+- **The Files tree** shows the open design's parts under it, and folds the others to "2 parts" (2026-12-10): the arrow, or → and ←, shows or folds a design's parts, also the open one's, for the rest of the session.
+- **Hovering a timeline row** marks what it made in the view, as it marks its lines in the code (2026-12-10): a feature's faces, a mate's two parts. A face belongs to the feature that made it; one that a later feature only trimmed (a box's side next to a fillet) stays its maker's.
 - **The Timeline tab** lists the parts above the features, as the Files tree does, also a single one (changed 2026-12-03: a list from two parts left a design's only part unseen in the Timeline tab): colour, name, visibility (an eye), and later a pin for fixed. Hovering a part's row marks the whole part in the view; <kbd>F2</kbd>, a double-click or its menu renames it. Each feature row has a stripe in its part's colour; mate rows have a link icon and read `lid_hinge · Revolute box ↔ lid · 60°`.
 - **Hiding a part** is view state, not code: hidden parts aren't drawn or picked, and stay hidden for that file while the page is open.
 - **Sketching on a moved part:** see *Sketches on parts that move*.

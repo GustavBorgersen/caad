@@ -7,6 +7,7 @@ import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import type { Mesh, PlaneOutline, SketchOutline } from "./kernel";
 import { onThemeChange, reduceMotion, token } from "./theme";
+import { PALETTE, partToken } from "./colors";
 
 export type SketchPlane = { origin: number[]; x: number[]; y: number[]; z: number[] };
 export type RenderView = "current" | "iso" | "front" | "back" | "top" | "bottom" | "left" | "right";
@@ -78,8 +79,8 @@ const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THR
 function palette() {
   return {
     face: mix(token("--part-hi"), token("--part-lo"), 0.12),
-    // A design's parts, in order: the first in the part colour, the others in muted tints (docs/08, docs/10).
-    parts: ["--part-hi", "--part-2", "--part-3", "--part-4", "--part-5"].map((t) => mix(token(t), token("--part-lo"), 0.12)),
+    // A design's parts, in order, from the palette (colors.ts, docs/08 Colours).
+    parts: PALETTE.map((_, i) => mix(token(partToken(i)), token("--part-lo"), 0.12)),
     faceHover: new THREE.Color(token("--hov-hi")),
     faceSelected: new THREE.Color(token("--sel-hi")),
     facePreview: new THREE.Color(token("--pre-hi")),
@@ -122,6 +123,8 @@ export class Viewer {
   private hiddenNames = new Set<string>(); // parts not drawn (and not picked), by name: kept across rebuilds
   private hiddenParts = new Set<number>(); // the same, by their place in mesh.parts (worked out in applyHidden)
   hoveredPart: number | null = null; // a part whose row in the parts list is hovered
+  private hoveredFeature: { index: number; parts: number[] } | null = null; // a timeline row's: the faces it made, or a mate's parts
+  private partColors: Record<string, string> = {}; // the parts' own colours (color() rows)
   private edgeOfSegment = new Uint32Array(0);
   private edgeVertices: [number, number][] = [];
   // Wide lines for highlighted (agent), hovered and selected edges: one object and material per colour, as
@@ -654,7 +657,7 @@ export class Viewer {
     cam.clear();
     cam.add(sun);
     scene.add(hemi, cam);
-    // Each shape its own colour, as a design's parts: grey, sand, sage, rose, mist (the agent is told this order).
+    // Each shape its own colour, as a design's parts: orange, green, pink, gold, slate grey, … (the agent is told this order).
     const partColors = COLORS.parts;
     const made: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material }> = [];
     meshes.forEach((mesh, i) => {
@@ -808,6 +811,34 @@ export class Viewer {
   setHiddenParts(names: Set<string>) {
     this.hiddenNames = new Set(names);
     this.applyHidden();
+    this.recolor();
+    this.render();
+  }
+
+  /** The parts' own colours, from the code's color() rows: a palette name or any CSS colour. */
+  setPartColors(colors: Record<string, string> | undefined) {
+    if (JSON.stringify(colors ?? {}) === JSON.stringify(this.partColors)) return;
+    this.partColors = colors ?? {};
+    this.recolor();
+    this.render();
+  }
+
+  /** The colour of the i-th part's faces. */
+  private partColor(i: number): THREE.Color {
+    const own = this.partColors[this.partNames[i] ?? ""];
+    if (!own) return COLORS.parts[i % COLORS.parts.length];
+    const k = PALETTE.indexOf(own.toLowerCase());
+    if (k >= 0) return COLORS.parts[k];
+    const c = new THREE.Color();
+    try { c.setStyle(own); } catch { return COLORS.parts[i % COLORS.parts.length]; }
+    return mix(c.getHex(), token("--part-lo"), 0.12);
+  }
+
+  /** Mark what a timeline row made (its faces; a mate's parts), or nothing. */
+  hoverFeature(index: number | null, parts: string[] = []) {
+    const next = index === null ? null : { index, parts: parts.map((p) => this.partNames.indexOf(p)).filter((i) => i >= 0) };
+    if (JSON.stringify(next) === JSON.stringify(this.hoveredFeature)) return;
+    this.hoveredFeature = next;
     this.recolor();
     this.render();
   }
@@ -1020,13 +1051,15 @@ export class Viewer {
     const paint = (attr: THREE.BufferAttribute, [lo, hi]: [number, number], c: THREE.Color) => {
       for (let v = lo; v <= hi; v++) attr.setXYZ(v, c.r, c.g, c.b);
     };
-    const parts = COLORS.parts;
-    this.faceVertices.forEach((r, f) => paint(fc, r, this.faded ? COLORS.faceFaded : this.fresh.has(f) ? COLORS.facePreview : parts[this.facePart[f] % parts.length]));
+    const parts = this.partNames.map((_, i) => this.partColor(i));
+    this.faceVertices.forEach((r, f) => paint(fc, r, this.faded ? COLORS.faceFaded : this.fresh.has(f) ? COLORS.facePreview : parts[this.facePart[f]] ?? COLORS.parts[0]));
     this.edgeVertices.forEach((r) => paint(ec, r, this.faded ? COLORS.edgeFaded : COLORS.edge));
     const mark = (p: Pick, face: THREE.Color, edge: THREE.Color) =>
       p.kind === "face" ? paint(fc, this.faceVertices[p.index], face) : p.kind === "edge" ? paint(ec, this.edgeVertices[p.index], edge) : undefined;
     for (const p of this.agent) mark(p, COLORS.faceAgent, COLORS.edgeAgent);
     if (this.hoveredPart !== null) this.faceVertices.forEach((r, f) => { if (this.facePart[f] === this.hoveredPart) paint(fc, r, COLORS.faceHover); });
+    const hf = this.hoveredFeature, owners = this.data?.owners;
+    if (hf) this.faceVertices.forEach((r, f) => { if (owners?.[f] === hf.index || hf.parts.includes(this.facePart[f])) paint(fc, r, COLORS.faceHover); });
     if (this.hovered) mark(this.hovered, COLORS.faceHover, COLORS.edgeHover);
     for (const p of this.selection) mark(p, COLORS.faceSelected, COLORS.edgeSelected);
     fc.needsUpdate = ec.needsUpdate = true;

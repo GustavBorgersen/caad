@@ -95,8 +95,8 @@ Face colours come in pairs: `-hi` is the colour fully lit, `-lo` the colour in s
 
 | Token | Light | Dark | For |
 | :-- | :-- | :-- | :-- |
-| `--part-hi` / `--part-lo` | `#e6e9ee` / `#56606c` | `#b6bdc7` / `#343b45` | The part (the first part of a design) |
-| `--part-2` … `--part-5` | `#e3d6b6` `#c6d8bf` `#e6c9ce` `#cbd2df` | `#b3a684` `#93a78c` `#b4959b` `#9aa3b4` | A design's other parts, in order: sand, sage, rose, mist (muted, so no part looks like a state); shaded with `--part-lo`. The agent's renders of several shapes use the same order |
+| `--part-hi` / `--part-lo` | `#e6e9ee` / `#56606c` | `#b6bdc7` / `#343b45` | A face fully lit and in shadow: the shading's other end for every part colour, and the faded part while sketching |
+| `--part-1` … `--part-10` | `#f5a04e` `#5fbf7a` `#f07aa8` `#f2cf4a` `#95a3b6` `#f4815f` `#a9cc52` `#d6ae7f` `#d9696b` `#c3c8cf` | `#e0893a` `#4ba566` `#d9658f` `#d8b636` `#7d8ca0` `#dd6c4b` `#91b33f` `#bb9366` `#c15658` `#9aa1ab` | A design's parts, in order (changed 2026-12-10: the muted tints were too dull and ran out after five): orange, mediumseagreen, hotpink, gold, lightslategray, coral, yellowgreen, tan, indianred, silver (`colors.ts`). Vivid, but none is a state colour: no blue (selection, hover), teal (preview) or violet (agent). A `color(part, "<palette name>")` row shows the tuned token, any other CSS colour as it is |
 | `--edge` | `#2a3039` | `#0b0d10` | B-rep edges |
 | `--sel-hi` / `--sel-lo` | `#a9cbff` / `#1d4ed8` | `#8fb8ff` / `#1e40af` | Selected faces; selected edges are drawn wide in `--accent` |
 | `--hov-hi` / `--hov-lo` | `#dbe8ff` / `#3b6fd8` | `#4a6fb3` / `#1c335f` | Hovered faces and edges, and a hovered feature's result |
