@@ -659,6 +659,41 @@ lid_hinge = revolute(box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(
   });
 });
 
+// Dragging a mate's grip keeps what its value is made of (#63).
+describe("dragging a mate whose value is a parameter", () => {
+  const design = (top, value, more = "") => `from build123d import *
+from caad import revolute
+${top}
+with BuildPart() as box:
+    Box(40, 30, 20)
+
+with BuildPart() as lid:
+    with Locations((0, 0, 11)):
+        Box(40, 30, ${more || "2"})
+
+lid_hinge = revolute(box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[-1], lid.edges().filter_by(Axis.X).group_by(Axis.Z)[0].sort_by(Axis.Y)[-1], angle=${value}, reverse=True)
+`;
+  const index = (src) => run(src).timeline.features.findIndex((f) => f.kind === "mate");
+  const drag = (src, to = "30") => call("drag_mate", src, index(src), { angle: to });
+  const refused = (src) => { try { drag(src); return ""; } catch (e) { return String(e); } };
+
+  test("a number is replaced; a parameter only mates use changes, with every mate using it", () => {
+    const plain = drag(design("", "60"));
+    check(plain.src.includes("angle=30,") && plain.changed.join() === "lid_hinge,30", "a number", plain);
+    const p = drag(design("\nhinge_angle = 60  # open\n", "hinge_angle"));
+    check(p.src.includes("hinge_angle = 30  # open") && p.src.includes("angle=hinge_angle,") && p.changed.join() === "hinge_angle,30" && run(p.src).ok, "the parameter", p.src);
+    const two = design("\nhinge_angle = 60\n", "hinge_angle") + "\nwith BuildPart() as flap:\n    Box(5, 5, 5)\n\nflap_hinge = revolute(box.edges().filter_by(Axis.Y)[0], flap.edges().filter_by(Axis.Y)[0], angle=hinge_angle)\n";
+    check(drag(two).src.includes("hinge_angle = 30"), "used by two mates: both follow");
+  });
+
+  test("refused, saying what to do: an expression, a parameter that also shapes a part, a derived or shared one", () => {
+    check(refused(design("\nhinge_angle = 60\n", "hinge_angle / 2")).includes("hinge_angle / 2: change it in its dialog"), "an expression");
+    check(refused(design("\nhinge_angle = 60\n", "hinge_angle", "hinge_angle / 30")).includes("also sets Box at (0, 0, 11)"), "it also shapes the lid", refused(design("\nhinge_angle = 60\n", "hinge_angle", "hinge_angle / 30")));
+    check(refused(design("\nopen = 30\nhinge_angle = open * 2\n", "hinge_angle")).includes("hinge_angle = open * 2: change it in the parameters panel"), "derived");
+    check(refused(design("\nfrom math import tau as hinge_angle\n", "hinge_angle")).includes("isn't set in this design"), "from a module");
+  });
+});
+
 // Mates (docs/08, the MVP of step 8): rows between part blocks, the run's assembly, the dialog, inserting, dragging.
 describe("mates", () => {
   const two = `from build123d import *

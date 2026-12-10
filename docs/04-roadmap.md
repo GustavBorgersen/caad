@@ -1,6 +1,6 @@
 # CAAD — Roadmap
 
-**Date:** 2026-11-24, updated 2026-11-30
+**Date:** 2026-11-24, updated 2026-12-10
 **Replaces:** [03 — MVP plan](03-mvp-plan.md) (completed)
 
 ## Where we are
@@ -11,7 +11,9 @@ Phase 1.5 is done too (2026-11-28): one designed tool, with a command registry b
 
 Polish since (2026-11-30, PRs #19–#30 and the fixes after them): the sketch editor's thicker lines with hover and selection halos; a sketch's regions selected in the view first, then *Extrude* or *Revolve*; *View normal to* (<kbd>N</kbd>) in a sketch; *Reverse X* / *Reverse Y* on planes; the dimension tool showing its value as soon as it's picked; undo inside the sketch editor and a code undo that stays in its own file; the selection chip with measurements first; the top bar's menu of parts; an Onshape-like orbit about the point under the pointer; the build's version in settings, with the kernel's files checked against it; a hint for Brave's folder flag. The context menu opens when the right button comes up (Chrome on Linux sends its event on the press, so a right drag opened it), and selected edges draw correctly on GPUs that mishandle per-vertex colours in wide lines.
 
-Next is phase 2, parts and mates ([08](08-parts-and-mates.md)), in small steps.
+Phase 2, parts and mates ([08](08-parts-and-mates.md)), is under way (2026-12-01 to 12-10, PRs #31–#66): a design holds several parts, each made, exported and imported on its own; mates (Fastened, Revolute, Slider, Planar) place them, the mate dialog makes them and grips drag them, writing the values into the code. You sketch on a part where it is now, and a sketch on one part extruded into another lands where you see it (`onto()`).
+
+Next: the rest of the mates (Cylindrical, Ball, fixing parts in the GUI), led by modelling real assemblies; the open issues are on GitHub.
 
 ## Goal from here
 
@@ -74,7 +76,7 @@ It ships as small steps, each a complete pull request into `main` with the agent
 | **5 — Export per part and design** | **Done 2026-12-02:** right-click a part (parts list, Files tree, view) to export it alone into `exports/<design>/`; a design or the top bar's *Export*: STEP as one assembly with the parts named (`exports/<design>.step`), STL one file per part; `export_part` with `part` |
 | **6 — Import** (08b) | **Done 2026-12-03:** *Insert part* (<kbd>I</kbd>, or *Insert into …* in the Files tree): parts of other designs (linked) and STEP files from outside CAAD (copied into `imports/`, an assembly as one part or one per body), each a new part at the rollback bar, used as is or built on; renames follow into importing designs; *Import STEP file…* copies into `imports/` alone; a part is listed (parts list, Files tree) once it has a solid, the parts list also for one part |
 | **7 — Mate syntax** | **Agreed 2026-12-04:** a named top-level statement whose arguments are geometry, the part taken from each selector (`lid_hinge = revolute(<box's edge>, <lid's edge>, angle=60, range=(0, 110))`), `fastened(lid, knob)`, values as keyword arguments, `place(part, Location(…))` for free parts; `caad.assembly()` outside CAAD ([08](08-parts-and-mates.md), *Mate syntax*) |
-| **8+ — Mates** (08c) **and dragging** (08d) | **First cut 2026-12-07:** Fastened, Revolute, Slider and Planar, the mate dialog, grips in the view; refined as pain points show up. The whole: Fastened, Revolute, Slider, Planar, Cylindrical, Ball as one-line `caad` helpers; placed after the run along the mate tree; a Fastened mate written when a part is drawn on another; the mate dialog (<kbd>M</kbd>); assembly STEP; dragging parts within their free directions, the value written on release |
+| **8+ — Mates** (08c) **and dragging** (08d) | **First cut 2026-12-07:** Fastened, Revolute, Slider and Planar, the mate dialog, grips in the view. **Since:** Fastened and Revolute bring picked faces and edges together (#62), sketching on moved parts and `onto()` (#64), dragging keeps a mate's parameter (#63). To do: Cylindrical, Ball, a pin to fix parts, turning free parts (doc 08, *Build order*). The whole: Fastened, Revolute, Slider, Planar, Cylindrical, Ball as one-line `caad` helpers; placed after the run along the mate tree; a Fastened mate written when a part is drawn on another; the mate dialog (<kbd>M</kbd>); assembly STEP; dragging parts within their free directions, the value written on release |
 | **Drawing for the agent** | Independent, can go in between: a pen mode draws on the view (circle an area, sketch an arrow); a `get_annotation` tool gives the agent the picture *and* the faces/edges under the strokes with their selectors |
 
 ### Phase 3 — Motion

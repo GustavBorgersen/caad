@@ -59,6 +59,13 @@ export class FeatureDialog {
   get mate(): number | null { return this.detail?.kind === "mate" ? this.shownAt : null; }
 
   /** Fill in fields from outside the dialog (a mate's handle dragged in the view), as if typed. */
+  /** A field's expression as the dialog has it now (null: none). */
+  expr(name: string): string | null { return this.exprs.get(name) ?? null; }
+
+  /** A note in the dialog's message line while it is open (a preview's error comes first). */
+  note(text: string) { this.noteText = text; this.say(text); }
+  private noteText = "";
+
   set(values: Record<string, string>) {
     if (!this.detail) return;
     for (const [name, expr] of Object.entries(values)) {
@@ -78,6 +85,7 @@ export class FeatureDialog {
     this.added.clear();
     this.suggest.clear();
     this.touched.clear();
+    this.noteText = "";
     for (const [name, expr] of Object.entries(preset)) this.assign(name, expr);
     this.render();
     this.el.hidden = false;
@@ -290,7 +298,7 @@ export class FeatureDialog {
     this.shownAt = now.index;
     const error = await this.host.preview(now.src, now.index);
     if (seq !== this.seq || !this.detail) return;
-    this.say(error ? `Preview: ${error}` : "", !!error);
+    this.say(error ? `Preview: ${error}` : this.noteText, !!error);
     const sketch = d.fields!.find((f) => f.type === "sketch" && this.visible(f));
     const expr = sketch && isSketch(this.exprs.get(sketch.name) ?? null) ? this.exprs.get(sketch.name) : null;
     const regions = expr ? await this.host.kernel.sketchRegions(expr).catch(() => null) : null;

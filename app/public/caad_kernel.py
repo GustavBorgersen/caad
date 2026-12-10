@@ -3809,6 +3809,68 @@ def _param_users():
     return users
 
 
+_MATE_VALUES = ("angle", "position", "x", "y")  # what dragging a mate's grip changes
+
+
+def drag_mate(src, index, values):
+    """Source after dragging mate `index`'s grip (#63): {src, changed: [[name, value]]}. `values` {argument: number as
+    code}. A number is written over a number; a value that is a parameter of the design used by nothing but mates'
+    values gets the number instead (`hinge_angle = 30`), and every mate using it follows. Refused, with what to do,
+    for an expression, a parameter that also shapes geometry, and one from another module (shared with other designs)."""
+    feats = analyze(src)["features"]
+    if not 0 <= index < len(feats) or feats[index]["kind"] != "mate":
+        raise ValueError("The file changed: that mate isn't there any more.")
+    mate = feats[index]["name"] or "the mate"
+    args = _call_of(_feature_stmt(src, index))[2]
+    tree = ast.parse(src)
+    params = {n.targets[0].id for n in _param_nodes(src)}
+    in_values = set()  # the Name nodes that are a mate's value
+    for f, (s, _, _) in zip(feats, _feature_nodes(tree)):
+        if f["kind"] == "mate":
+            found = _call_of(s)
+            for k in _MATE_VALUES:
+                if found and k in found[2]:
+                    in_values |= {id(n) for n in ast.walk(found[2][k][0]) if isinstance(n, ast.Name)}
+    numbers, params_out, changed = {}, {}, []
+    for key, expr in dict(values).items():
+        arg = args.get(key)
+        node = arg[0] if arg else None
+        if node is None or _number_node(node):
+            numbers[key] = expr
+            changed.append([mate, expr])
+            continue
+        code = ast.get_source_segment(src, node)
+        if not isinstance(node, ast.Name):
+            raise ValueError(f"{mate}'s {key} is {code}: change it in its dialog or in the code; dragging would replace the expression.")
+        if node.id not in params:
+            raise ValueError(f"{mate}'s {key} is {node.id}, which isn't set in this design (it comes from a shared module): change it there.")
+        stmt = next(n for n in _param_nodes(src) if n.targets[0].id == node.id)
+        if not _number_node(stmt.value):
+            raise ValueError(f"{mate}'s {key} is {node.id} = {ast.get_source_segment(src, stmt.value)}: change it in the parameters panel.")
+        other = next((f for f, (s, _, _) in zip(feats, _feature_nodes(tree))
+                      if any(isinstance(n, ast.Name) and n.id == node.id and id(n) not in in_values for n in ast.walk(s))), None)
+        if other is None:
+            other = next((n for n in tree.body if n.lineno != stmt.lineno and any(isinstance(x, ast.Name) and x.id == node.id for x in ast.walk(n))
+                          and not any(n is s for s, _, _ in _feature_nodes(tree))), None)
+            other = {"label": ast.get_source_segment(src, other).split("\n")[0]} if other is not None else None
+        if other is not None:
+            raise ValueError(f"{mate}'s {key} is {node.id}, which also sets {other['label']}: change it in the parameters panel, "
+                             f"or give {mate} a number of its own.")
+        params_out[node.id] = expr
+        changed.append([node.id, expr])
+    out = patch_feature(src, index, "mate", numbers) if numbers else src
+    for name, expr in params_out.items():
+        out = patch_param(out, name, expr)
+    return {"src": out, "changed": changed}
+
+
+def _number_node(node):
+    """A number as code: 30, -2.5."""
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+        node = node.operand
+    return isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool)
+
+
 def patch_param(src, name, expr):
     """Set parameter `name` to `expr`: only that expression changes in the source, the rest of the line stays."""
     expr = expr.strip()
