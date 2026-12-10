@@ -37,14 +37,24 @@ await page.click("#tab-files");
 
 step("the examples are a workspace with one project: files grouped by kind", async () => {
   const t = await tree();
-  check(JSON.stringify(t) === JSON.stringify(["project:caad-examples", "group:Designs", "design active:bracket.py", "part-row:bracket", "design:plate.py", "part-row:plate",
-    "design:pump_body.py", "part-row:pump_body", "design:snap_box.py", "part-row:box", "part-row:lid", "group:Shared code", "shared:params.py", "config:pyproject.toml"]),
-    "the browser shows the project and its files by kind, each design's parts under it", t);
+  check(JSON.stringify(t) === JSON.stringify(["project:caad-examples", "group:Designs", "design active:bracket.py", "part-row:bracket", "design:plate.py",
+    "design:pump_body.py", "design:snap_box.py", "group:Shared code", "shared:params.py", "config:pyproject.toml"]),
+    "the browser shows the project and its files by kind, the open design's parts under it", t);
+  const meta = await page.$eval('#parts li.design[data-path="caad-examples/designs/snap_box.py"] .meta', (m) => m.textContent);
+  check(meta === "2 parts", "a folded design says how many parts it has", meta);
   check((await path()) === "caad-examples/designs/bracket.py", "the first design opens");
 });
 
 step("a design's parts in the tree: a click opens the design, hover marks the part, F2 renames it everywhere", async () => {
   const lid = '#parts li.part-row[data-path="caad-examples/designs/snap_box.py"][data-part="lid"]';
+  // A design's arrow shows its parts, and folds them again; the open design's too.
+  await page.click('#parts li.design[data-path="caad-examples/designs/snap_box.py"] .chev');
+  check((await tree()).join().includes("design:snap_box.py,part-row:box,part-row:lid"), "unfolded", await tree());
+  await page.click('#parts li.design[data-path="caad-examples/designs/bracket.py"] .chev');
+  check(!(await tree()).includes("part-row:bracket") && await path() === "caad-examples/designs/bracket.py", "the open design folds too, and stays open", await tree());
+  await page.focus('#parts li.design[data-path="caad-examples/designs/bracket.py"]');
+  await page.keyboard.press("ArrowRight");
+  check((await tree()).includes("part-row:bracket"), "→ unfolds it", await tree());
   await builds("caad-examples/designs/snap_box.py", () => page.click(lid));
   check(await page.evaluate(() => window.caad.state.result.timeline.parts.map((p) => p.name).join()) === "box,lid", "the snap-fit box opens: two parts");
   await page.hover(lid);

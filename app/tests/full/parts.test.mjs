@@ -744,3 +744,43 @@ step("a sketch on the box extruded into the open lid (#64): where it was drawn, 
   await page.evaluate(() => window.caad.sketcher.cancel());
   await page.waitForFunction(() => !window.caad.sketcher.active && window.caad.state.result?.assembly?.mates[0].value === 120 && !window.caad.kernel.buildInflight, { timeout: 30_000 });
 });
+
+step("a part's colour: its swatch offers the palette, writes color(); Automatic removes it; hovering a timeline row marks its faces", async () => {
+  const path = "caad-examples/designs/colours.py";
+  const src = `from build123d import *
+
+with BuildPart() as box:
+    Box(40, 30, 20)
+    fillet(box.edges().filter_by(Axis.Z), 3)
+
+with BuildPart() as lid:
+    with Locations((0, 0, 11)):
+        Box(40, 30, 2)
+`;
+  await page.evaluate(async ([p, s]) => { await window.caad.state.workspace.write(p, s); await window.caad.refresh(); await window.caad.openPart(p); }, [path, src]);
+  await page.waitForFunction((p) => window.caad.state.path === p && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, path);
+  await page.click("#tab-timeline");
+  const swatch = (part) => page.$eval(`#part-list li.part[data-part="${part}"] .swatch`, (s) => getComputedStyle(s).backgroundColor);
+  const before = [await swatch("box"), await swatch("lid")];
+  check(before[0] !== before[1], "two parts, two colours", before);
+  await page.click('#part-list li.part[data-part="lid"] .swatch');
+  await page.waitForSelector(".menu.colors .grid button", { timeout: 5000 });
+  check(await page.$$eval(".menu.colors .grid button", (b) => b.length) === 10, "ten colours to choose from");
+  await app.shot("parts-colours.png");
+  await page.click('.menu.colors button[data-color="hotpink"]');
+  await page.waitForFunction(() => window.caad.editor.text.includes('color(lid, "hotpink")') && window.caad.state.result?.colors?.lid === "hotpink" && !window.caad.kernel.buildInflight, { timeout: 30_000 });
+  check(await swatch("lid") !== before[1] && (await page.evaluate(() => window.caad.state.result.timeline.features.length)) === 3, "the swatch follows; no timeline row", await swatch("lid"));
+  await page.click('#part-list li.part[data-part="lid"] .swatch');
+  await page.waitForSelector('.menu.colors button[data-color=""]', { timeout: 5000 });
+  await page.click('.menu.colors button[data-color=""]');
+  await page.waitForFunction(() => !window.caad.editor.text.includes("color(") && !window.caad.kernel.buildInflight, { timeout: 30_000 });
+  check(await swatch("lid") === before[1], "Automatic: the palette's colour again");
+  // Hovering the fillet's row marks its four rounded faces in the view.
+  await page.hover('#timeline li.feature[data-index="1"]');
+  await page.waitForFunction(() => window.caad.viewer.hoveredFeature?.index === 1, { timeout: 5000 });
+  const marked = await page.evaluate(() => window.caad.viewer.data.owners.filter((o) => o === 1).length);
+  check(marked === 4, "the fillet made four faces", marked);
+  await app.shot("parts-hover-feature.png");
+  await page.mouse.move(5, 845);
+  await page.waitForFunction(() => window.caad.viewer.hoveredFeature === null, { timeout: 5000 });
+});

@@ -3,7 +3,7 @@
 // once with Undo in a message), and the workspace switcher.
 import { icon, type IconName } from "./icons";
 import type { FileKind, ProjectFile, ProjectInfo, Recent, Snapshot, Workspace, WorkspaceIndex } from "./project";
-import { partToken } from "./timeline";
+import { partCss } from "./colors";
 import { esc, inlineName, menu, message, popover, type MenuItem } from "./ui";
 
 export type FilesHost = {
@@ -34,6 +34,8 @@ export type FilesHost = {
   newDesignSource: (name: string) => string;
   /** A design's parts: from the open file's last build, else from its text as scanned. */
   parts: (path: string, scanned: string[]) => string[];
+  /** A design's parts' own colours (color() rows): the open file's from its build, else as scanned. */
+  colors: (path: string, scanned: Record<string, string> | undefined) => Record<string, string> | undefined;
   /** Rename a part of a design in its tree row (opens the design first). */
   renamePart: (path: string, part: string, row: () => HTMLElement | null) => void;
   /** The open design's name when a part of the design at `path`, or the STEP file at `path`, can be inserted into it (same project, not itself), else null. */
@@ -60,6 +62,7 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 export class FilesPanel {
   private expanded = new Set<string>(); // project roots shown open
+  private designs = new Map<string, boolean>(); // designs whose parts you showed (true) or folded (false); else only the open one's show
   private shown: string | null = null; // the open part the tree last showed (its project is opened once)
   private known = new Set<string>(); // project roots seen (new ones open when they hold the open file)
 
@@ -114,15 +117,23 @@ export class FilesPanel {
 
   /** A design's parts under it (docs/08), each in its colour: open the design, hover marks the part, F2 renames it. */
   private partRows(f: ProjectFile, depth: number): string[] {
-    if (f.kind !== "design") return [];
+    if (f.kind !== "design" || !this.showsParts(f.path)) return [];
     const open = f.path === this.host.path();
-    return this.host.parts(f.path, f.parts ?? []).map((name, i) => this.row({ cls: "part-row", swatch: partToken(i), name, depth, data: { path: f.path, part: name },
+    const colors = this.host.colors(f.path, f.colors);
+    return this.host.parts(f.path, f.parts ?? []).map((name, i) => this.row({ cls: "part-row", swatch: partCss(colors, name, i), name, depth, data: { path: f.path, part: name },
       title: `${name}: a part of ${baseOf(f.path)}${open ? " · hover to see it in the view" : ""} · F2 renames it`, acts: ["rename", "more"] }));
   }
 
+  /** Are a design's parts shown under it? Those of the open design, unless folded; others once unfolded. */
+  private showsParts(path: string): boolean { return this.designs.get(path) ?? path === this.host.path(); }
+
   private fileRow(path: string, kind: FileKind | "config", label: string, depth: number): string {
     const [name, ext] = splitExt(label);
-    return this.row({ cls: `file ${kind}${path === this.host.path() ? " active" : ""}`, icon: ICON[kind], name, ext, depth, data: { path, kind }, title: path,
+    const idx = this.host.index(), f = kind === "design" ? [...idx.projects.flatMap((p) => p.files), ...idx.loose].find((x) => x.path === path) : undefined;
+    const parts = f ? this.host.parts(path, f.parts ?? []).length : 0;
+    const folds = parts > 0 && !this.showsParts(path);
+    return this.row({ cls: `file ${kind}${path === this.host.path() ? " active" : ""}${parts && !folds ? " open" : ""}`, icon: ICON[kind], name, ext, depth, data: { path, kind },
+      chev: parts ? !folds : undefined, meta: folds ? plural(parts, "part") : undefined, title: path,
       agent: this.host.agentChanged().has(path), err: this.host.failed().has(path), acts: kind === "config" ? ["more"] : ["rename", "more"] });
   }
 
@@ -132,7 +143,7 @@ export class FilesPanel {
     const data = Object.entries(o.data ?? {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
     const focusable = !o.cls.startsWith("group");
     const acts = o.acts?.length ? `<span class="acts">${o.acts.map((a) => `<button data-act="${a}" tabindex="-1" title="${a === "plus" ? "New design" : a === "rename" ? "Rename · F2" : "More"}" aria-label="${a}">${icon(a)}</button>`).join("")}</span>` : "";
-    return `<li class="${o.cls}"${data}${focusable ? ' tabindex="0"' : ""}${o.title ? ` title="${esc(o.title)}"` : ""} style="padding-left:${8 + o.depth * 14}px${o.swatch ? `;--swatch:var(${o.swatch})` : ""}">` +
+    return `<li class="${o.cls}"${data}${focusable ? ' tabindex="0"' : ""}${o.title ? ` title="${esc(o.title)}"` : ""} style="padding-left:${8 + o.depth * 14}px${o.swatch ? `;--swatch:${o.swatch}` : ""}">` +
       `${o.cls.startsWith("group") ? '<span class="nochev"></span>' : chev}${o.icon ? icon(o.icon) : ""}${o.swatch ? '<span class="swatch"></span>' : ""}<span class="tn">${esc(o.name)}${o.ext ? `<span class="ext">${esc(o.ext)}</span>` : ""}</span>` +
       `<span class="meta">${o.agent ? '<i class="mark-agent" title="Changed by the agent"></i>' : ""}${o.err ? '<i class="mark-err" title="Fails to build"></i>' : ""}${esc(o.meta ?? "")}</span>${acts}</li>`;
   }
@@ -146,6 +157,7 @@ export class FilesPanel {
         if (act === "more") { e.stopPropagation(); const r = (e.target as HTMLElement).getBoundingClientRect(); this.contextMenu(li, { x: r.left, y: r.bottom + 4 }); return; }
         if (li.classList.contains("editing")) return;
         if (li.dataset.project !== undefined && !li.dataset.path) { this.toggle(li.dataset.project); return; }
+        if (li.dataset.kind === "design" && (e.target as HTMLElement).closest(".chev")) { e.stopPropagation(); this.fold(li.dataset.path!); return; }
         const path = li.dataset.path;
         if (!path) return;
         if (li.dataset.part) li.focus();
@@ -167,10 +179,20 @@ export class FilesPanel {
         } else if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && li.dataset.project !== undefined && !li.dataset.path) {
           e.preventDefault();
           if (this.expanded.has(li.dataset.project) !== (e.key === "ArrowRight")) this.toggle(li.dataset.project);
+        } else if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && li.dataset.kind === "design" && li.querySelector(".chev")) {
+          e.preventDefault();
+          if (this.showsParts(li.dataset.path!) !== (e.key === "ArrowRight")) this.fold(li.dataset.path!);
         }
       };
     }
     for (const b of this.el.querySelectorAll<HTMLButtonElement>("[data-make]")) b.onclick = () => this.host.makeProject(b.dataset.make!);
+  }
+
+  /** Show or fold a design's parts. */
+  private fold(path: string) {
+    this.designs.set(path, !this.showsParts(path));
+    this.render();
+    this.el.querySelector<HTMLElement>(`li.design[data-path="${CSS.escape(path)}"]`)?.focus({ preventScroll: true });
   }
 
   private toggle(root: string) {

@@ -284,7 +284,7 @@ export function makeTools(app: App): Record<string, ToolHandler> {
         const code = snippet ?? "part";
         const r = await app.kernel.renderSnippet(code, await snippetParts(code), section, region);
         if (!r.meshes.length) throw new Error(section ? "Nothing is left on the kept side of the section: change its offset." : "The snippet returned no non-empty shapes to render.");
-        const label = snippet ? `snippet: ${r.meshes.length} shape${r.meshes.length === 1 ? "" : "s"}${r.meshes.length > 1 ? ", each in its own colour, in order: grey, sand, sage, rose, mist" : ""}` : app.path()!;
+        const label = snippet ? `snippet: ${r.meshes.length} shape${r.meshes.length === 1 ? "" : "s"}${r.meshes.length > 1 ? ", each in its own colour, in order: orange, green, pink, gold, slate grey, coral, yellow-green, tan, red, silver" : ""}` : app.path()!;
         return shot(app.viewer.renderMeshes(r.meshes, opts), label, (r.output ? `\nSnippet output:\n${r.output}` : ""));
       }
       needPart();

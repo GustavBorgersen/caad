@@ -723,7 +723,7 @@ def _ensure_caad_imports(src):
         elif isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
             bound.add(n.id)
     called = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-    for name in ("axis", "flip", "onto", "points", "regions") + _MATES + ("place",):
+    for name in ("axis", "color", "flip", "onto", "points", "regions") + _MATES + ("place",):
         if name in called and name not in bound:
             src = _ensure_import(src, "caad", name)
     return src
@@ -1735,6 +1735,64 @@ def _block_lines(lines, block):
     return out
 
 
+def _color_rows(tree):
+    """The `color(part, "orange")` rows: [(statement, part name, the colour's node)]. Not features: a part's colour
+    shows on its swatch, not in the timeline (docs/08, Colours)."""
+    out = []
+    for n in tree.body:
+        c = n.value if isinstance(n, ast.Expr) else None
+        if (isinstance(c, ast.Call) and isinstance(c.func, ast.Name) and c.func.id == "color" and len(c.args) == 2
+                and isinstance(c.args[0], ast.Name) and not c.keywords):
+            out.append((n, c.args[0].id, c.args[1]))
+    return out
+
+
+def _colors(src, ns=None):
+    """{part: colour} from the code's color() rows, also those a rolled-back run didn't reach: a string, or a name
+    whose value is one."""
+    out = {}
+    try:
+        tree = ast.parse(src)
+    except SyntaxError:
+        return out
+    for _, part, node in _color_rows(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            out[part] = node.value
+        elif isinstance(node, ast.Name) and isinstance((ns or {}).get(node.id), str):
+            out[part] = ns[node.id]
+    return out
+
+
+def set_color(src, part, value):
+    """Source with part `part`'s colour `value` (a CSS name or "#rrggbb"; None: back to the palette's): its color()
+    row changed, removed, or added after the part's block."""
+    from build123d import Color
+    tree = ast.parse(src)
+    value = value if isinstance(value, str) and value.strip() else None
+    if value is not None:
+        try:
+            Color(value)
+        except Exception as e:  # noqa: BLE001
+            raise ValueError(f"{value!r} is no colour: use a CSS colour name or #rrggbb.") from e
+    row = next((r for r in _color_rows(tree) if r[1] == part), None)
+    t = _Text(src)
+    if row is not None:
+        if value is None:
+            lines = t.lines
+            return "".join(x for i, x in enumerate(lines) if i not in _block_lines(lines, row[0])).rstrip() + "\n"
+        return src[:t.start(row[2])] + repr(value).replace("'", '"') + src[t.end(row[2]):]
+    if value is None:
+        return src
+    block = next((b for b, n, new in _part_blocks(tree) if new and n == part), None)
+    if block is None:
+        raise ValueError(f"There is no part {part} in this file.")
+    lines = t.lines
+    end = block.end_lineno
+    text = f"color({part}, {repr(value).replace(chr(39), chr(34))})\n"
+    out = "".join(lines[:end]) + ("\n" if not "".join(lines[:end]).endswith("\n") else "") + "\n" + text + "".join(lines[end:])
+    return _ensure_caad_imports(out)
+
+
 def _drop_mates(src, part):
     """After a delete (docs/08): when `part` has nothing left that makes a solid, its mate and place rows go with it.
     Otherwise, or when something else uses the part or one of those mates, the source as it is."""
@@ -1744,6 +1802,7 @@ def _drop_mates(src, part):
     tree = ast.parse(src)
     rows = [s for (s, _, _), f in zip(_feature_nodes(tree), info["features"])
             if f["kind"] in ("mate", "place") and part in (f["mate"]["a"], f["mate"]["b"])]
+    rows += [s for s, p, _ in _color_rows(tree) if p == part]
     names = {part} | {s.targets[0].id for s in rows if isinstance(s, ast.Assign)}
     skip = {id(n) for s in rows for n in ast.walk(s)} | {id(i.context_expr) for b, _, _ in _part_blocks(tree) for i in b.items}
     if not rows or any(isinstance(n, ast.Name) and n.id in names and isinstance(n.ctx, ast.Load) and id(n) not in skip
@@ -3445,6 +3504,64 @@ def _forget_project_modules():
     importlib.invalidate_caches()
 
 
+class _Made:
+    """Which feature made each face of a part (hovering a timeline row marks them): after every feature, the part's
+    faces that weren't there before are its own. A face a later feature only trimmed (a fillet's neighbours, a
+    box's top with a boss on it) stays its maker's: it is matched by its plane or cylinder."""
+
+    def __init__(self):
+        self.faces, self.surfaces = {}, {}
+
+    def __call__(self, index, builder):
+        try:
+            part = builder.part
+            if part is None:
+                return
+            for f in part.faces():
+                h = hash(f)
+                if h not in self.faces:
+                    key = _surface_key(f)
+                    self.faces[h] = self.surfaces.setdefault((id(builder), key), index) if key is not None else index
+        except Exception:  # noqa: BLE001 - only for showing
+            pass
+
+    def owner(self, part, face):
+        return self.faces.get(hash(face), -1)
+
+
+def _surface_key(face):
+    """A plane or a cylinder as numbers (where it is, not how it is trimmed), else None."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane
+    a = BRepAdaptor_Surface(face.wrapped)
+    r = lambda v: round(v, 4) + 0.0  # noqa: E731
+    if a.GetType() == GeomAbs_Plane:
+        return ("plane",) + tuple(r(x) for x in a.Plane().Coefficients())
+    if a.GetType() == GeomAbs_Cylinder:
+        cy = a.Cylinder()
+        d, p = cy.Axis().Direction(), cy.Axis().Location()
+        dv = (d.X(), d.Y(), d.Z())
+        if max(dv, key=abs) < 0:
+            dv = tuple(-x for x in dv)
+        k = p.X() * dv[0] + p.Y() * dv[1] + p.Z() * dv[2]
+        return ("cylinder", r(cy.Radius())) + tuple(r(x) for x in dv) + (r(p.X() - k * dv[0]), r(p.Y() - k * dv[1]), r(p.Z() - k * dv[2]))
+    return None
+
+
+def _marked(tree):
+    """The run's tree with `__caad_made__(<feature>, <its part's builder>)` after every feature in a part block."""
+    names = {id(b): n for b, n, _ in _part_blocks(tree)}
+    for i, (stmt, block, _) in enumerate(_feature_nodes(tree)):
+        if block is None or stmt not in block.body:
+            continue
+        hook = ast.parse(f"__caad_made__({i}, {names[id(block)]})").body[0]
+        for n in ast.walk(hook):
+            ast.copy_location(n, stmt)
+            n.lineno = n.end_lineno = stmt.end_lineno
+        block.body.insert(block.body.index(stmt) + 1, hook)
+    return ast.fix_missing_locations(tree)
+
+
 def _truncate(src, filename, upto):
     """AST of the file run up to feature `upto` (inclusive; -1: none): the part block holding it is cut after it,
     and what follows that block is left out (later parts don't exist yet at that point)."""
@@ -3559,9 +3676,11 @@ def run(src, filename="part.py", upto=None, editing=None):
     if caad is not None:
         caad.solves.clear()
     _forget_project_modules()  # shared code may have changed
+    made = _Made()
+    ns["__caad_made__"] = made
     try:
         with _InProject():
-            exec(compile(_truncate(src, filename, last), filename, "exec"), ns)
+            exec(compile(_marked(_truncate(src, filename, last)), filename, "exec"), ns)
     except Exception as e:  # noqa: BLE001 - any error in user code is reported, not raised
         line = _error_line(e, filename)
         fi = next((f["index"] for f in feats if line and f["line"] <= line <= f["end"]), None)
@@ -3593,11 +3712,14 @@ def run(src, filename="part.py", upto=None, editing=None):
         if f["kind"] == "mate" and f["status"] == "ok" and f["name"] and hasattr(ns.get(f["name"]), "kind"):
             f["label"] = _mate_label(f["name"], ns[f["name"]])
     mesh = _tessellate_parts(parts) if parts else None
+    if mesh:
+        mesh["owners"] = [made.owner(name, f) for name, shape in parts for f in shape.faces()]
     t2 = time.perf_counter()
     pose = _pose(ns, src, editing)
     globals()["_current"] = {"ns": ns, "shape": shape, "part": info["part"], "parts": parts, "pose": pose, "ran": None if error else (src, last)}
     return {"ok": error is None, "timeline": info, "upto": last, "error": error, "mesh": mesh,
             "assembly": _assembly(ns, src, feats, parts, pose),
+            "colors": _colors(src, ns),
             "sketches": _sketch_outlines(ns, feats, last), "planes": _plane_outlines(ns, feats, last, shape),
             "summary": _summary(shape) if mesh else None, **_all_params(src, ns),
             "times": {"build": round(t1 - t0, 3), "mesh": round(t2 - t1, 3)}}
@@ -3930,6 +4052,12 @@ def export_part(src, filename, fmt, part=None):
             shape.parent = None  # out of run's combined shape: a shape with a parent can't be written alone
             if name:
                 shape.label = name  # the part's name in other CAD programs
+            if name in r.get("colors", {}):
+                from build123d import Color
+                try:
+                    shape.color = Color(r["colors"][name])  # its colour too (docs/08, Colours)
+                except Exception:  # noqa: BLE001 - the row itself says what's wrong
+                    pass
         if fmt == "step" and part is None and len(parts) > 1:
             assembly = _combined(parts)
             assembly.label = filename.rsplit("/", 1)[-1].removesuffix(".py")
