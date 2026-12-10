@@ -462,6 +462,51 @@ lid_fastened = fastened(box, lid)
   check(/deleted, with lid_revolute/.test(await app.message()), "deleting the lid's extrude takes its mate along, and says so", await app.message());
 });
 
+step("a hinge whose angle is a parameter (#63): the drag changes the parameter; one that also shapes the lid is kept, and the message says why", async () => {
+  const path = "caad-examples/designs/hinge.py";
+  const design = (thick) => `from build123d import *
+from caad import revolute
+
+hinge_angle = 0
+
+with BuildPart() as box:
+    Box(40, 30, 20)
+
+with BuildPart() as lid:
+    with Locations((0, 0, 11)):
+        Box(40, 30, ${thick})
+
+lid_hinge = revolute(box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(Axis.Y)[-1], lid.edges().filter_by(Axis.X).group_by(Axis.Z)[0].sort_by(Axis.Y)[-1], angle=hinge_angle, range=(0, 110), reverse=True)
+`;
+  const text = () => page.evaluate(() => window.caad.editor.text);
+  const dragOpen = async () => {
+    await page.evaluate(async () => { const f = (await window.caad.kernel.highlightIndices("lid.faces().sort_by(Axis.Z)[-1]")).faces[0]; window.caad.viewer.onSelect([{ kind: "face", index: f, type: "PLANE", point: [0, 0, 0] }]); });
+    await page.waitForSelector(".handle .grip", { timeout: 10_000 });
+    const at = await grip();
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    for (let i = 1; i <= 60 && await page.$eval(".handle .label", (l) => parseFloat(l.textContent)) < 20; i++) await page.mouse.move(at.x, at.y - 4 * i);
+    const shown = await page.$eval(".handle .label", (l) => parseFloat(l.textContent));
+    await page.mouse.up();
+    return shown;
+  };
+  for (const [thick, kept] of [["2", false], ["2 + hinge_angle / 100", true]]) {
+    const src = design(thick);
+    await page.evaluate(async ([p, s]) => { await window.caad.state.workspace.write(p, s); await window.caad.refresh(); await window.caad.openPart(p); }, [path, src]);
+    await page.waitForFunction((p, s) => window.caad.state.path === p && window.caad.editor.text === s && window.caad.state.result?.ok && !window.caad.kernel.buildInflight, { timeout: 60_000 }, path, src);
+    const shown = await dragOpen();
+    if (!kept) {
+      await page.waitForFunction((v) => window.caad.editor.text.includes(`hinge_angle = ${v}\n`) && !window.caad.kernel.buildInflight, { timeout: 30_000 }, shown);
+      check((await text()).includes("angle=hinge_angle,") && (await app.message()).includes(`hinge_angle: ${shown}°`), "the parameter changed, the mate still uses it", await app.message());
+    } else {
+      await page.waitForFunction(() => /also sets/.test(document.querySelector("#message")?.textContent ?? "") || /also sets/.test(window.caad.lastMessage?.() ?? ""), { timeout: 30_000 }).catch(() => {});
+      check(await text() === src && (await app.message()).includes("which also sets Box at (0, 0, 11)"), "kept: it shapes the lid", await app.message());
+      await page.waitForFunction(() => window.caad.state.result.assembly.mates[0].value === 0, { timeout: 30_000 });
+    }
+  }
+  await app.shot("parts-hinge-param.png");
+});
+
 step("mates: two flat faces make a Planar, dragged in the plane; a slider and a free part have the same grips", async () => {
   const path = "caad-examples/designs/slide.py";
   const src = `from build123d import *

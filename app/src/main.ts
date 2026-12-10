@@ -1366,7 +1366,10 @@ function updateHandle() {
     if (!state.result?.preview || i < 0 || !child) return;
     handle = mateHandle(asm, asm.mates[i], child, (values) => {
       dragging = false;
+      // a value that was a parameter or an expression is replaced in the field, in sight: Cancel keeps it (#63)
+      const replaced = Object.keys(values).map((k) => [k, featureDialog.expr(k)]).filter(([, e]) => e != null && !/^-?[\d.]+$/.test(e));
       featureDialog.set(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, num(v)])));
+      if (replaced.length) featureDialog.note(`Replaced ${replaced.map(([k, e]) => `${k} = ${e}`).join(", ")} with a number; Cancel keeps it.`);
     });
     return;
   }
@@ -1377,11 +1380,11 @@ function updateHandle() {
     || (state.upto != null && state.upto < feats.length - 1) || Object.keys(asm.placements).length < 2) return;
   const target = dragTarget(asm, part);
   if (!target) return;
-  const write = async (src: Promise<string>, label: string) => {
+  const write = async (src: Promise<string>, label: string | (() => string)) => {
     let out;
     try { out = await src; }
     catch (e) { dragging = false; say((e as Error).message.replace(/^\w*Error: /, ""), true); viewer.setPlacements(asm.placements); updateHandle(); return; }
-    await applyCode(state.path!, out, label);
+    await applyCode(state.path!, out, typeof label === "string" ? label : label());
     dragging = false;
     updateHandle();
   };
@@ -1389,10 +1392,16 @@ function updateHandle() {
   const { mate, child } = target;
   handle = mateHandle(asm, mate, child, (values) => {
     if (!Object.keys(values).length) { dragging = false; viewer.setPlacements(asm.placements); return; }
+    // a mate whose value is a parameter changes the parameter (#63)
     const unit = mate.kind === "revolute" ? "°" : " mm";
-    const now = mate.kind === "planar" ? Object.entries(values).map(([k, v]) => `${k} ${num(v)}`).join(", ") : num(Object.values(values)[0]);
-    write(kernel.patchFeature(editor.text, mate.feature, "mate", Object.fromEntries(Object.entries(values).map(([k, v]) => [k, num(v)]))),
-      `${feats[mate.feature]?.name ?? "the mate"}: ${now}${unit}`);
+    let label = "";
+    const src = kernel.dragMate(editor.text, mate.feature, Object.fromEntries(Object.entries(values).map(([k, v]) => [k, num(v)])))
+      .then((r) => {
+        label = [...new Map(r.changed).entries()].map(([name, v]) => `${name}: ${v}${unit}`).join(", ");
+        if (r.changed.some(([name]) => name !== feats[mate.feature]?.name)) say(`${label}: the parameter changed, and every mate using it`);
+        return r.src;
+      });
+    write(src, () => label);
   });
 }
 

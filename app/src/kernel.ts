@@ -384,6 +384,12 @@ export class Kernel {
     return (await this.call<{ value: string }>("onto_expr", [expr, part ?? "", on ?? ""])).value;
   }
 
+  /** Source after dragging a mate's grip ({argument: number as code}): the mate's numbers, or the design's parameter
+   * that is its value; `changed`: [name, value] of what was written. Rejects with what to do instead (#63). */
+  dragMate(src: string, index: number, values: Record<string, string>): Promise<{ src: string; changed: [string, string][] }> {
+    return this.call("drag_mate", [src, index, values]);
+  }
+
   /** Source where the mate in row `index` has replaced a Fastened mate between the same parts; its row now, and the rows that went. */
   replaceFastened(src: string, index: number): Promise<{ src: string; index: number; removed: number[] }> {
     return this.call("replace_fastened", [src, index]);
