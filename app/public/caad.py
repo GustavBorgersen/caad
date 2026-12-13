@@ -25,7 +25,7 @@ import math
 import sys
 import warnings
 
-__all__ = ["Constrained", "assembly", "axis", "fastened", "flip", "onto", "place", "placements", "planar", "points",
+__all__ = ["Constrained", "assembly", "axis", "color", "fastened", "flip", "onto", "place", "placements", "planar", "points",
            "regions", "revolute", "slider", "step_body"]
 
 TOLERANCE = 1e-3  # stored geometry is rounded to 0.001 mm
@@ -1185,6 +1185,16 @@ def placements():
     return solve_mates(_user_globals())["placements"]
 
 
+def color(part, value):
+    """A part's colour, in CAAD's view and in STEP files: a CSS colour name or "#rrggbb", `color(lid, "orange")`.
+    A row after the part's block; it changes nothing about the part's shape."""
+    from build123d import Color
+    g = _user_globals()
+    name = _part_name(g, part, "color")
+    Color(value)  # an unknown name is an error here, at its row
+    _records(g).setdefault("colors", {})[name] = value
+
+
 def assembly():
     """The design's parts where its mates put them, as a Compound labelled with the parts' names:
     `export_step(assembly(), "box.step")`."""
@@ -1197,6 +1207,9 @@ def assembly():
             continue
         s = b.part.moved(pos[name])
         s.label = name
+        if name in _records(g).get("colors", {}):
+            from build123d import Color
+            s.color = Color(_records(g)["colors"][name])
         children.append(s)
     return Compound(children=children)
 

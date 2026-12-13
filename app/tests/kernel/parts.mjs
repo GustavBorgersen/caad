@@ -659,6 +659,47 @@ lid_hinge = revolute(box.edges().filter_by(Axis.X).group_by(Axis.Z)[-1].sort_by(
   });
 });
 
+// Colours (docs/08, Colours) and which feature made each face (hovering a timeline row).
+describe("colours and faces' features", () => {
+  const src = `from build123d import *
+
+with BuildPart() as box:
+    Box(40, 30, 20)
+    with Locations((0, 0, 10)):
+        Cylinder(5, 10, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    fillet(box.edges().filter_by(Axis.Z).group_by(Axis.X)[0], 2)
+
+with BuildPart() as lid:
+    with Locations((0, 0, 25)):
+        Box(40, 30, 2)
+`;
+  test("set_color writes, changes and removes a color() row; the run reads it, also rolled back", () => {
+    const one = call("set_color", src, "box", "orange");
+    check(/from caad import color/.test(one) && one.includes('        fillet(box.edges().filter_by(Axis.Z).group_by(Axis.X)[0], 2)\n\ncolor(box, "orange")\n\nwith BuildPart() as lid:'.slice(8)), "after the box's block", one);
+    const r = run(one);
+    check(r.ok && r.colors.box === "orange" && r.timeline.features.every((f) => f.kind !== "code"), "read, and no timeline row", r.colors);
+    check(run(one, 0).colors.box === "orange", "also rolled back");
+    const two = call("set_color", one, "box", "#e4572e");
+    check(two.includes('color(box, "#e4572e")') && !two.includes("orange"), "changed", two);
+    check(call("set_color", two, "box", null) === src.replace("from build123d import *\n", "from build123d import *\nfrom caad import color\n"), "removed", call("set_color", two, "box", null));
+    let message = "";
+    try { call("set_color", src, "box", "nope"); } catch (e) { message = String(e); }
+    check(message.includes("no colour"), "an unknown name", message);
+  });
+
+  test("STEP export carries the colour", () => {
+    const files = call("export_part", call("set_color", src, "lid", "orange"), "design.py", "step").files;
+    check(new TextDecoder().decode(files[0].data).includes("COLOUR_RGB"), "a colour in the STEP file");
+  });
+
+  test("each face's feature: the box keeps its faces after the boss and the fillet, which own theirs", () => {
+    const r = run(src), owners = r.mesh.owners, types = r.mesh.face_types;
+    const count = (i, t) => owners.filter((o, k) => o === i && (!t || types[k] === t)).length;
+    check(owners.length === r.mesh.faces.length, "one per face");
+    check(count(0, "PLANE") === 6 && count(1) === 2 && count(2, "CYLINDER") === 2 && count(3) === 6, "box, boss, fillet, lid", owners);
+  });
+});
+
 // Dragging a mate's grip keeps what its value is made of (#63).
 describe("dragging a mate whose value is a parameter", () => {
   const design = (top, value, more = "") => `from build123d import *

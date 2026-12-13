@@ -10,7 +10,8 @@
   --accent: #2563eb; --accent-soft: #e8f0fe; --accent-text: #1d4ed8; --on-accent: #ffffff;
   --agent: #7c3aed; --agent-soft: #f1eafe; --ok: #15803d; --err: #c62828; --err-soft: #fdecea;
   --part-hi: #e6e9ee; --part-lo: #56606c; --edge: #2a3039;
-  --part-2: #e3d6b6; --part-3: #c6d8bf; --part-4: #e6c9ce; --part-5: #cbd2df; /* more parts: muted tints, never a state colour */
+  /* a design's parts (colors.ts): orange, mediumseagreen, hotpink, gold, lightslategray, coral, yellowgreen, tan, indianred, silver; never a state colour */
+  --part-1: #f5a04e; --part-2: #5fbf7a; --part-3: #f07aa8; --part-4: #f2cf4a; --part-5: #95a3b6; --part-6: #f4815f; --part-7: #a9cc52; --part-8: #d6ae7f; --part-9: #d9696b; --part-10: #c3c8cf;
   --sel-hi: #a9cbff; --sel-lo: #1d4ed8; --hov-hi: #dbe8ff; --hov-lo: #3b6fd8; --pre-hi: #a7f3e4; --pre-lo: #0f766e;
   --sk: #1f2937; --sk-free: #2563eb; --dim: #374151; --cons: #7a8494; --grid: #e0e5eb;
   --plane: #b45309; --axis-x: #d1363b; --axis-y: #2b8a5e;
@@ -30,7 +31,7 @@
   --accent: #6ea8ff; --accent-soft: #1d2a40; --accent-text: #6ea8ff; --on-accent: #0b1220;
   --agent: #a78bfa; --agent-soft: #2a2140; --ok: #4ade80; --err: #f87171; --err-soft: #3a1f22;
   --part-hi: #b6bdc7; --part-lo: #343b45; --edge: #0b0d10;
-  --part-2: #b3a684; --part-3: #93a78c; --part-4: #b4959b; --part-5: #9aa3b4;
+  --part-1: #e0893a; --part-2: #4ba566; --part-3: #d9658f; --part-4: #d8b636; --part-5: #7d8ca0; --part-6: #dd6c4b; --part-7: #91b33f; --part-8: #bb9366; --part-9: #c15658; --part-10: #9aa1ab;
   --sel-hi: #8fb8ff; --sel-lo: #1e40af; --hov-hi: #4a6fb3; --hov-lo: #1c335f; --pre-hi: #7ee7d2; --pre-lo: #115e59;
   --sk: #e5e7eb; --sk-free: #6ea8ff; --dim: #cbd5e1; --cons: #64748b; --grid: #262b32;
   --plane: #f59e0b; --axis-x: #e5484d; --axis-y: #30a46c;
@@ -197,7 +198,16 @@ body.code-hidden:not(.docked) #toggle-code { display: flex; align-items: center;
 .part { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 6px; min-height: 28px; padding: 2px 12px 2px 14px; cursor: default; }
 .part:hover { background: var(--panel-2); }
 .part:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.part .swatch { width: 14px; height: 14px; margin: auto; border-radius: 4px; background: var(--swatch); border: 1px solid var(--edge); }
+.part .swatch { width: 14px; height: 14px; margin: auto; padding: 0; border-radius: 4px; background: var(--swatch); border: 1px solid var(--edge); cursor: pointer; }
+.part .swatch:hover, .part .swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.colors { padding: 8px; min-width: 0; width: 196px; }
+.colors .grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.colors .grid button { width: 30px; height: 30px; padding: 0; border-radius: 7px; background: var(--swatch); border: 1px solid var(--edge); cursor: pointer; }
+.colors .grid button:hover, .colors .grid button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.colors .grid button[aria-pressed="true"] { outline: 2px solid var(--text); outline-offset: 2px; }
+.colors .more { display: flex; gap: 6px; margin-top: 8px; }
+.colors .more > * { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; height: 28px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); color: var(--text); font-size: var(--fs-s); cursor: pointer; }
+.colors .more input { width: 0; height: 0; opacity: 0; position: absolute; }
 .part .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .part .label .n { font: 600 var(--fs-s) var(--mono); }
 .part .marks { display: flex; align-items: center; gap: 6px; }

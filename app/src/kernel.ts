@@ -14,6 +14,7 @@ export type Mesh = {
   face_types: string[];
   edges: { points: Float32Array; type: string }[];
   bbox: number[];
+  owners?: number[]; // per face: the feature that made it (-1: none known), for hovering a timeline row
   /** Each part's name and its [first, count] of faces and edges: parts' faces and edges are numbered part after part (docs/08). */
   parts?: { name: string | null; faces: [number, number]; edges: [number, number] }[];
   /** Faces on a section's cut (offscreen renders only), drawn in their own shade. */
@@ -133,6 +134,8 @@ export type BuildResult = {
   error: { feature: number | null; line: number | null; message: string } | null;
   mesh: Mesh | null;
   /** Named sketches no feature uses yet (up to the rollback bar): drawn as outlines. */
+  /** The parts' colours from the code's color() rows (docs/08, Colours). */
+  colors?: Record<string, string>;
   sketches: SketchOutline[];
   /** Plane features no feature uses yet (up to the rollback bar). */
   planes: PlaneOutline[];
@@ -382,6 +385,11 @@ export class Kernel {
   /** An edge of `part` as code for a sketch on part `on`, where the view shows it. */
   async ontoExpr(expr: string, part: string | null, on: string | null): Promise<string> {
     return (await this.call<{ value: string }>("onto_expr", [expr, part ?? "", on ?? ""])).value;
+  }
+
+  /** Source with a part's color() row set to `value` (null: none, the palette's colour). */
+  async setColor(src: string, part: string, value: string | null): Promise<string> {
+    return (await this.call<{ value: string }>("set_color", [src, part, value ?? ""])).value;
   }
 
   /** Source after dragging a mate's grip ({argument: number as code}): the mate's numbers, or the design's parameter

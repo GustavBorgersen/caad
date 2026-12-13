@@ -53,7 +53,7 @@ step("right-click a flat face: the menu offers what fits it; Sketch on face star
   await page.mouse.click(x, y, { button: "right" });
   await page.waitForSelector(".menu", { timeout: 5000 });
   const items = await menuLabels();
-  check(items.join() === "Sketch on face,Extrude face,Plane from face,View normal to,Copy selector,Export STEP,Export STL,Rename,Hide", "face commands, then its part's", items);
+  check(items.join() === "Sketch on face,Extrude face,Plane from face,View normal to,Copy selector,Export STEP,Export STL,Rename,Colour…,Hide", "face commands, then its part's", items);
   const headers = await page.$$eval(".menu .h", (hs) => hs.map((h) => h.textContent));
   check(headers.join() === "Face · plane,bracket · part", "the menu says what is under the mouse, and its part", headers);
   await page.waitForFunction(() => window.caad.state.selection.length === 1, { timeout: 10_000 });

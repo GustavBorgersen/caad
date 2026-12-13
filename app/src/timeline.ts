@@ -1,5 +1,6 @@
 // Timeline panel: one row per feature statement, with a rollback bar like Onshape's. A row shows the name the code
 // uses (sk1, pl1) and what the feature is (docs/09: code and timeline map one to one).
+import { partCss } from "./colors";
 import { featureIcon, icon } from "./icons";
 import type { BuildResult, Feature } from "./kernel";
 import { sketchStatus } from "./tools";
@@ -53,14 +54,14 @@ function split(f: Feature): { name: string | null; what: string } {
   return { name: f.name, what: what || f.kind };
 }
 
-/** The colour token of a design's part, by its place among the parts (the view uses the same order: docs/10). */
-export const partToken = (i: number) => (i % 5 === 0 ? "--part-hi" : `--part-${(i % 5) + 1}`);
 
 export type PartHandlers = {
   hover: (part: string | null) => void;
   toggle: (part: string) => void;
   rename: (part: string) => void;
   menu: (part: string, at: { x: number; y: number }) => void;
+  /** Its swatch was clicked: choose its colour. */
+  color: (part: string, swatch: HTMLElement) => void;
 };
 
 /** The part whose row in the parts list has the keyboard focus (F2), or null. */
@@ -91,14 +92,16 @@ export function renderParts(el: HTMLElement, result: BuildResult | null, hidden:
     li.className = `part${off ? " hidden-part" : ""}${p.empty ? " empty-part" : ""}`;
     li.dataset.part = name;
     li.tabIndex = 0;
-    li.style.setProperty("--swatch", `var(${partToken(i)})`);
+    li.style.setProperty("--swatch", partCss(result?.colors, name, i));
     li.title = p.empty ? `${name}: no solid yet, only sketches or planes · F2 or double-click renames it · right-click for more`
       : `${name}: hover to see it in the view · ${off ? "show it" : "hide it"} with the eye · F2 or double-click renames it · right-click for more`;
-    li.innerHTML = `<span class="swatch"></span><span class="label"><span class="n tn">${esc(name)}</span></span><span class="marks">` +
+    li.innerHTML = `<button class="swatch" title="Colour of ${esc(name)}" aria-label="Colour of ${esc(name)}"></button><span class="label"><span class="n tn">${esc(name)}</span></span><span class="marks">` +
       `${p.empty ? '<span class="empty-note">no solid</span>' : ""}` +
       `${failing === name ? '<i class="mark-err" title="A feature of this part failed"></i>' : ""}` +
       `<button class="eye" title="${off ? "Show" : "Hide"} ${esc(name)}" aria-label="${off ? "Show" : "Hide"} ${esc(name)}" aria-pressed="${off}">${icon(off ? "eyeOff" : "eye")}</button></span>`;
     li.querySelector<HTMLButtonElement>(".eye")!.onclick = (e) => { e.stopPropagation(); h.toggle(name); };
+    const swatch = li.querySelector<HTMLButtonElement>(".swatch")!;
+    swatch.onclick = (e) => { e.stopPropagation(); h.color(name, swatch); };
     li.ondblclick = () => { if (!li.classList.contains("editing")) h.rename(name); };
     li.oncontextmenu = (e) => { e.preventDefault(); h.menu(name, { x: e.clientX, y: e.clientY }); };
     li.onmouseover = () => h.hover(name);
@@ -127,7 +130,7 @@ export function renderTimeline(el: HTMLElement, result: BuildResult | null, h: T
     li.className = `feature ${f.status}${f.sketch?.dof ? " under" : ""}${f.sketch?.message ? " warn" : ""}${marks.active === f.index ? " active" : ""}${marks.cursor === f.index ? " at-cursor" : ""}`;
     li.dataset.index = String(f.index);
     li.tabIndex = 0;
-    if (partIndex.size > 1 && partIndex.has(f.part)) { li.style.setProperty("--stripe", `var(${partToken(partIndex.get(f.part)!)})`); li.dataset.part = f.part ?? ""; }
+    if (partIndex.size > 1 && partIndex.has(f.part)) { li.style.setProperty("--stripe", partCss(result?.colors, f.part ?? null, partIndex.get(f.part)!)); li.dataset.part = f.part ?? ""; }
     li.title = `${f.label}${f.sketch ? ` — ${sketchStatus(f.sketch)}` : ""}\nLine ${f.line}${f.end > f.line ? `–${f.end}` : ""} · click to roll back to here · double-click to ${f.tier === "code" ? "show its code" : "edit"} · right-click for more${f.name ? " · F2 renames it" : ""}` +
       (f.status === "error" && result?.error ? `\n${result.error.message}` : "");
     const { name, what } = split(f);

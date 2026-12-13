@@ -8,6 +8,7 @@ import { FilesPanel, PY_NAME } from "./files";
 import { SlideHandle, TurnHandle, type Handle } from "./handles";
 import { History } from "./history";
 import { icon } from "./icons";
+import { PALETTE, partToken } from "./colors";
 import { Kernel, type Assembly, type BuildResult, type ExportResult, type Feature, type ImportChoices, type ImportSource, type Kind, type Mate, type SelectInfo } from "./kernel";
 import { canOpenFolders, canReopen, examples, forgetFolder, indexWorkspace, openFolder, projectFile, projectOf, recentFolders, rememberFolder, reopen,
   solidParts, STEP, type Recent, type ScannedFile, type Workspace, type WorkspaceIndex } from "./project";
@@ -109,6 +110,7 @@ async function rebuild(): Promise<BuildResult | null> {
   if (!r) return null; // replaced by a newer build
   state.result = r;
   viewer.setMesh(r.mesh, state.fitNext && !!r.mesh, false, r.assembly?.placements);
+  viewer.setPartColors(r.colors);
   viewer.setSketches(r.sketches, state.fitNext && !r.mesh); // a part with only sketches: frame those
   viewer.setPlanes(r.planes);
   if (r.mesh || r.sketches.length) state.fitNext = false;
@@ -162,6 +164,7 @@ function showTimeline() {
     toggle: (p) => togglePart(p),
     rename: (p) => renamePart(p),
     menu: (p, at) => partMenu(p, at),
+    color: (p, swatch) => colorPicker(p, swatch),
   });
   const feats = r?.timeline?.features ?? [];
   const marked = state.path ? state.agent.get(state.path) : undefined;
@@ -169,7 +172,10 @@ function showTimeline() {
   editor.markAgent(feats.filter((f) => agent.has(f.index)).map((f) => [f.line, f.end]));
   renderTimeline($("timeline"), r, {
     rollback: (upto) => { if (!featureDialog.open && !sketcher.active) { state.upto = upto; rebuild(); } },
-    hover: (f) => editor.markFeature(f ? [f.line, f.end] : null, !!f),
+    hover: (f) => { // the code and the view: the faces it made, or a mate's two parts
+      editor.markFeature(f ? [f.line, f.end] : null, !!f);
+      viewer.hoverFeature(f ? f.index : null, f?.kind === "mate" && f.mate ? [f.mate.a, f.mate.b].filter((p): p is string => !!p) : []);
+    },
     edit: (f) => editFeature(f),
     remove: (f) => removeFeature(f),
     menu: (f, at) => timelineMenu(f, at),
@@ -383,6 +389,7 @@ const files = new FilesPanel($("parts"), {
   // The open design's parts come from its build; until that's there (just opened: the editor may still hold the
   // file before), the parts its text had when the workspace was scanned.
   parts: (path, scanned) => path === state.path && state.result?.timeline ? openParts() : scanned,
+  colors: (path, scanned) => path === state.path && state.result?.timeline ? state.result.colors : scanned,
   async renamePart(path, part, row) {
     if (path !== state.path) await openPart(path);
     const li = row();
@@ -661,6 +668,7 @@ const featureDialog = new FeatureDialog($("feature-panel"), {
     if (!r || !featureDialog.open) return null; // replaced by a newer build, or the dialog closed meanwhile
     state.result = { ...r, preview: true }; // what the view shows, so picking edges for the dialog works
     viewer.setMesh(r.mesh, false, true, r.assembly?.placements);
+    viewer.setPartColors(r.colors);
     viewer.setSketches(r.sketches, false);
     viewer.setPlanes(r.planes);
     updateHandle(); // a mate's
@@ -1035,6 +1043,26 @@ async function renameImports(part: string, name: string): Promise<{ path: string
   return out;
 }
 
+/** A part's colour (docs/08, Colours): the palette, your own, or back to the palette's in order; a color() row. */
+function colorPicker(part: string, anchor: HTMLElement) {
+  if (!state.path || featureDialog.open || sketcher.active) return;
+  const own = state.result?.colors?.[part] ?? null;
+  const el = document.createElement("div");
+  el.innerHTML = `<div class="h">${esc(part)} · colour</div><div class="grid">${PALETTE.map((name, i) =>
+    `<button data-color="${name}" title="${name}" aria-label="${name}" aria-pressed="${own?.toLowerCase() === name}" style="--swatch:var(${partToken(i)})"></button>`).join("")}</div>` +
+    `<div class="more"><button data-color="">Automatic</button><label title="Any colour">Custom…<input type="color" value="${/^#[0-9a-f]{6}$/i.test(own ?? "") ? own : "#888888"}"></label></div>`;
+  const { close } = popover(anchor, el, "colors");
+  const set = async (value: string | null) => {
+    close();
+    if (!state.path || value === own) return;
+    try { await applyCode(state.path, await kernel.setColor(editor.text, part, value), `${part}: ${value ?? "automatic colour"}`); }
+    catch (e) { say((e as Error).message.replace(/^\w*Error: /, ""), true); }
+  };
+  for (const b of el.querySelectorAll<HTMLButtonElement>("button[data-color]")) b.onclick = () => set(b.dataset.color || null);
+  el.querySelector<HTMLInputElement>("input[type=color]")!.onchange = (e) => set((e.target as HTMLInputElement).value);
+  el.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+}
+
 function partMenu(part: string, at: { x: number; y: number }) {
   menu(at, [{ header: `${part} · part`, items: partMenuItems(part) }, { items: [
     { label: "Show all parts", icon: "eye", disabled: !hiddenParts().size, run: () => { if (state.path) state.hidden.delete(state.path); showTimeline(); } },
@@ -1049,6 +1077,7 @@ function partMenuItems(part: string): MenuItem[] {
     { label: "Export STL", icon: "download", meta: "this part", run: () => runExport("stl", part) },
     "-",
     { label: "Rename", icon: "rename", key: "f2", run: () => renamePart(part) },
+    { label: "Colour…", icon: "palette", run: () => { setTab("timeline"); const s = $("part-list").querySelector<HTMLElement>(`li.part[data-part="${CSS.escape(part)}"] .swatch`); if (s) colorPicker(part, s); } },
     { label: hidden.has(part) ? "Show" : "Hide", icon: hidden.has(part) ? "eye" : "eyeOff", run: () => togglePart(part) },
   ];
 }
