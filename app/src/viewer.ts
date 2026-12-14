@@ -657,7 +657,7 @@ export class Viewer {
     cam.clear();
     cam.add(sun);
     scene.add(hemi, cam);
-    // Each shape its own colour, as a design's parts: orange, green, pink, gold, slate grey, … (the agent is told this order).
+    // Each shape its own colour, as a design's parts: orange, mediumseagreen, hotpink, gold, lightslategray, … (the agent is told this order).
     const partColors = COLORS.parts;
     const made: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material }> = [];
     meshes.forEach((mesh, i) => {

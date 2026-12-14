@@ -368,7 +368,7 @@ part.bounding_box().size                         # the open part's size
 | :-- | :-- |
 | `view` | `current` (the user's camera; with nothing else it shows exactly what the user sees, selection and highlights included), `iso`, `front`, `back`, `top`, `bottom`, `left`, `right` |
 | `path` | Another part file, by its workspace path, without opening it |
-| `snippet` | Code whose last expression is a shape or a list of shapes, e.g. `[part, Location((0, 0, 44), (180, 0, 0)) * load_part("box/designs/box.py", "lid")]`. Each shape gets its own colour, in order: orange, green, pink, gold, slate grey, coral, yellow-green, tan, red, silver |
+| `snippet` | Code whose last expression is a shape or a list of shapes, e.g. `[part, Location((0, 0, 44), (180, 0, 0)) * load_part("box/designs/box.py", "lid")]`. Each shape gets its own colour, in the parts' order: orange, mediumseagreen, hotpink, gold, lightslategray, coral, yellowgreen, tan, indianred, silver |
 | `section` | `{"plane": "XY" \| "XZ" \| "YZ", "offset": mm}`: cuts through the middle of what's framed (plus the offset) and keeps the half whose cut faces the camera. Cut faces are a flat fill in a contrasting shade (dark in the light theme, light in the dark one). For walls, grooves, ridges, fits |
 | `region` | `[x0, y0, z0, x1, y1, z1]`: frames that box, for small details |
 | `zoom` | `2` = twice as close as fitting everything |
