@@ -1,6 +1,6 @@
 # CAAD — Roadmap
 
-**Date:** 2026-11-24, updated 2026-12-10
+**Date:** 2026-11-24, updated 2026-12-14
 **Replaces:** [03 — MVP plan](03-mvp-plan.md) (completed)
 
 ## Where we are
@@ -11,7 +11,7 @@ Phase 1.5 is done too (2026-11-28): one designed tool, with a command registry b
 
 Polish since (2026-11-30, PRs #19–#30 and the fixes after them): the sketch editor's thicker lines with hover and selection halos; a sketch's regions selected in the view first, then *Extrude* or *Revolve*; *View normal to* (<kbd>N</kbd>) in a sketch; *Reverse X* / *Reverse Y* on planes; the dimension tool showing its value as soon as it's picked; undo inside the sketch editor and a code undo that stays in its own file; the selection chip with measurements first; the top bar's menu of parts; an Onshape-like orbit about the point under the pointer; the build's version in settings, with the kernel's files checked against it; a hint for Brave's folder flag. The context menu opens when the right button comes up (Chrome on Linux sends its event on the press, so a right drag opened it), and selected edges draw correctly on GPUs that mishandle per-vertex colours in wide lines.
 
-Phase 2, parts and mates ([08](08-parts-and-mates.md)), is under way (2026-12-01 to 12-10, PRs #31–#66): a design holds several parts, each made, exported and imported on its own; mates (Fastened, Revolute, Slider, Planar) place them, the mate dialog makes them and grips drag them, writing the values into the code. You sketch on a part where it is now, and a sketch on one part extruded into another lands where you see it (`onto()`).
+Phase 2, parts and mates ([08](08-parts-and-mates.md)), is under way (2026-12-01 to 12-10, PRs #31–#69): a design holds several parts, each made, exported and imported on its own; mates (Fastened, Revolute, Slider, Planar) place them, the mate dialog makes them and grips drag them, writing the values into the code (a value that is a parameter included). You sketch on a part where it is now, and a sketch on one part extruded into another lands where you see it (`onto()`). Parts take vivid palette colours or one you choose (`color()`), the Files tree folds the parts of designs you aren't in, and hovering a timeline row marks the faces its feature made.
 
 Next: the rest of the mates (Cylindrical, Ball, fixing parts in the GUI), led by modelling real assemblies; the open issues are on GitHub.
 
@@ -108,7 +108,7 @@ A print job is its own file in the project's `print/` folder, opened in a slice 
 | 05 | [Feature model and code round-trip](05-feature-model.md) | Built |
 | 06 | [Sketches and constraints](06-sketches.md) | 06a–06d built |
 | 07 | [Project structure](07-project-structure.md) | Built |
-| 08 | [Parts and mates](08-parts-and-mates.md) | Agreed; build order in steps (2026-12-01); steps 1–6 built, mate syntax agreed (step 7) |
+| 08 | [Parts and mates](08-parts-and-mates.md) | Agreed; build order in steps (2026-12-01); steps 1–7 built, step 8 (mates and dragging) first cut built and refined since (#62, #63, #64); the rest of the mates to do |
 | 09 | [Design goals, layout and workflow](09-design-and-workflow.md) | Agreed |
 | 10 | [Visual system](10-visual-system.md) | Agreed (direction A); built in 1.5e and 1.5f |
 | 11 | [Slicing](11-slicing.md) | Stub; details before phase 4 |
