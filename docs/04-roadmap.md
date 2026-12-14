@@ -35,9 +35,9 @@ Each fact has one home, so the docs and GitHub don't drift apart:
 
 | # | Theme | Milestone | Design doc |
 | :-- | :-- | :-- | :-- |
-| 1 | **Mates: the rest** — Cylindrical and Ball, fixing parts in the GUI, turning free parts, mates in exports; led by modelling real assemblies | [Mates: the rest](https://github.com/GustavBorgersen/caad/milestone/1), [#76](https://github.com/GustavBorgersen/caad/issues/76) | [08](08-parts-and-mates.md) |
-| 2 | **Slicing** — print files and slice mode, profiles in the project, layer preview and G-code, the agent's `slice` tool; a browser slicer embedded (first candidate [Kiri:Moto](https://grid.space/kiri)) | [Slicing](https://github.com/GustavBorgersen/caad/milestone/2), [#79](https://github.com/GustavBorgersen/caad/issues/79) | [11](11-slicing.md) (stub: written in full first, [#77](https://github.com/GustavBorgersen/caad/issues/77)) |
-| 3 | **Drawing for the agent** — a pen on the view, and a `get_annotation` tool that gives the agent the picture and the faces and edges under the strokes; independent, can go in between | [Drawing for the agent](https://github.com/GustavBorgersen/caad/milestone/3), [#80](https://github.com/GustavBorgersen/caad/issues/80) | To write |
+| 1 | **Agent interaction** — notes on the model for the agent: pins on faces and edges, a pen, notes on timeline rows and code; the agent reads, answers and resolves them, and later gets them with your prompt | [Agent interaction](https://github.com/GustavBorgersen/caad/milestone/3), [#80](https://github.com/GustavBorgersen/caad/issues/80) | [12](12-agent-notes.md) |
+| 2 | **Mates: the rest** — Cylindrical and Ball, fixing parts in the GUI, turning free parts, mates in exports; led by modelling real assemblies | [Mates: the rest](https://github.com/GustavBorgersen/caad/milestone/1), [#76](https://github.com/GustavBorgersen/caad/issues/76) | [08](08-parts-and-mates.md) |
+| 3 | **Slicing** — print files and slice mode, profiles in the project, layer preview and G-code, the agent's `slice` tool; a browser slicer embedded (first candidate [Kiri:Moto](https://grid.space/kiri)) | [Slicing](https://github.com/GustavBorgersen/caad/milestone/2), [#79](https://github.com/GustavBorgersen/caad/issues/79) | [11](11-slicing.md) (stub: written in full first, [#77](https://github.com/GustavBorgersen/caad/issues/77)) |
 | 4 | **Motion** — interference checks, exploded views, closed loops (four-bar linkages) with a solver | [Motion](https://github.com/GustavBorgersen/caad/milestone/4), [#84](https://github.com/GustavBorgersen/caad/issues/84) | To write |
 
 Changing priorities means reordering this table. Bugs and small enhancements without a milestone are picked up between themes.
@@ -65,3 +65,4 @@ The design docs refer to these phases; the details are in the merged pull reques
 | 09 | [Design goals, layout and workflow](09-design-and-workflow.md) | Agreed and built |
 | 10 | [Visual system](10-visual-system.md) | Agreed and built |
 | 11 | [Slicing](11-slicing.md) | Draft (stub); [#77](https://github.com/GustavBorgersen/caad/issues/77) |
+| 12 | [Notes for the agent](12-agent-notes.md) | Agreed; [#80](https://github.com/GustavBorgersen/caad/issues/80) |
