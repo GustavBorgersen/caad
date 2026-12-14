@@ -9,11 +9,14 @@ Working name. The MVP works end to end; see the [roadmap](docs/04-roadmap.md). T
 | [01 — Concept](docs/01-concept.md) | The idea and architecture |
 | [02 — Spike results](docs/02-spike-results.md) | Feasibility: build123d in WebAssembly, PlaneGCS, MCP bridge |
 | [03 — MVP plan](docs/03-mvp-plan.md) | Completed |
-| [04 — Roadmap](docs/04-roadmap.md) | Phases from here, future features |
+| [04 — Roadmap](docs/04-roadmap.md) | The goal, the themes in priority order, where things are tracked (what's next lives in [GitHub issues](https://github.com/GustavBorgersen/caad/milestones)) |
 | [05 — Feature model](docs/05-feature-model.md) | Reading code back as editable features |
 | [06 — Sketches](docs/06-sketches.md) | Constrained sketches in code, PlaneGCS at rebuild, the sketch editor |
 | [07 — Project structure](docs/07-project-structure.md) | Workspaces with several projects, the project file and layout, shared code, export |
+| [08 — Parts and mates](docs/08-parts-and-mates.md) | Designs with several parts, export and import, mates and dragging |
 | [09 — Design goals and workflow](docs/09-design-and-workflow.md) | The design goals every UI change is checked against; layout, commands, shortcuts, undo |
+| [10 — Visual system](docs/10-visual-system.md) | Tokens, type, icons, the 3D look |
+| [11 — Slicing](docs/11-slicing.md) | Print files and slice mode (draft) |
 
 Code: `app/` (the web app), `bridge/` (the agent bridge), `examples/`, `spike/`.
 

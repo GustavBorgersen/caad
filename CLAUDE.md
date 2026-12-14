@@ -1,6 +1,6 @@
 # CAAD — notes for agents working on this repo
 
-A browser CAD program for build123d (static site) plus a small agent bridge. Docs in `docs/` — start with `04-roadmap.md`; design decisions are in numbered design docs (`05-feature-model.md`, …). Write a design doc before building anything that changes how code maps to features, sketches, parts or files. UI work follows the design goals in `09-design-and-workflow.md`.
+A browser CAD program for build123d (static site) plus a small agent bridge. Docs in `docs/` — start with `04-roadmap.md` (the goal and the themes in priority order); design decisions are in numbered design docs (`05-feature-model.md`, …). **What's next lives in GitHub, not in the docs**: a milestone per theme, a `tracking` issue per theme with its steps as sub-issues (`gh issue list --milestone "<theme>"`), ideas labelled `idea`. Don't log progress in the docs; pull requests say `Fixes #n`, and what turns up while working is filed as an issue. Write a design doc before building anything that changes how code maps to features, sketches, parts or files. UI work follows the design goals in `09-design-and-workflow.md`.
 
 ## Layout
 
