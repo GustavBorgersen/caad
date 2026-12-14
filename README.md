@@ -17,6 +17,7 @@ Working name. The MVP works end to end; see the [roadmap](docs/04-roadmap.md). T
 | [09 — Design goals and workflow](docs/09-design-and-workflow.md) | The design goals every UI change is checked against; layout, commands, shortcuts, undo |
 | [10 — Visual system](docs/10-visual-system.md) | Tokens, type, icons, the 3D look |
 | [11 — Slicing](docs/11-slicing.md) | Print files and slice mode (draft) |
+| [12 — Notes for the agent](docs/12-agent-notes.md) | Pins, a pen and comments on the model that the agent reads, answers and resolves |
 
 Code: `app/` (the web app), `bridge/` (the agent bridge), `examples/`, `spike/`.
 
