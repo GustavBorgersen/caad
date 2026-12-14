@@ -35,7 +35,7 @@ my-workspace/              the folder you open
 │   │   ├── pump_body.py
 │   │   └── lid.py
 │   ├── exports/           STEP / STL, written by Export: a design's assembly (exports/box.step), its parts (exports/box/lid.stl)
-│   └── print/             phase 4: profiles (printer, material, print) and G-code
+│   └── print/             slicing (doc 11): print files, profiles (printer, material, print) and G-code
 └── fermenter/             another project
     └── …
 ```

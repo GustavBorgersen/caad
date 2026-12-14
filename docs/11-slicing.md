@@ -1,8 +1,8 @@
 # CAAD — Slicing
 
 **Date:** 2026-11-27
-**Status:** Stub: the shape agreed in a discussion, so the layout (doc 10) keeps room for it. Details, verification and phases come before phase 4
-**Part of:** [04 — Roadmap](04-roadmap.md), phase 4 ("Slicing"); builds on [07 — Project structure](07-project-structure.md) (the `print/` folder) and [09 — Design goals](09-design-and-workflow.md) (modes of one layout)
+**Status:** Draft (stub): the shape agreed in a discussion, so the layout (doc 10) keeps room for it. Details, verification and a build order come before building: [#77](https://github.com/GustavBorgersen/caad/issues/77) (this doc in full), [#78](https://github.com/GustavBorgersen/caad/issues/78) (the slicer spike)
+**Part of:** [04 — Roadmap](04-roadmap.md), the *Slicing* theme ([#79](https://github.com/GustavBorgersen/caad/issues/79)); builds on [07 — Project structure](07-project-structure.md) (the `print/` folder) and [09 — Design goals](09-design-and-workflow.md) (modes of one layout)
 
 ## Decided
 

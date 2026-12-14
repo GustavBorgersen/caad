@@ -1,7 +1,7 @@
 # CAAD — Parts and mates
 
 **Date:** 2026-11-28
-**Status:** Agreed in a discussion (the workflow first, then checked in the kernel); naming, the `designs/` folder, export and import added the same day; the build order split into pull-request-sized steps 2026-12-01 (see *Build order*); steps 1 (several parts in the kernel and the view) and 2 (parts in the Timeline tab) built 2026-12-01, 3 (making parts in the GUI), 4 (the designs folder and new examples) and 5 (export per part and per design) 2026-12-02, 6 (import) 2026-12-03, 7 (mate syntax) 2026-12-04, 8 (mates and dragging) 2026-12-07 and refined since: Fastened and Revolute bring picked geometry together 2026-12-08 (#62), *Sketches on parts that move* 2026-12-08 (#64), dragging a mate whose value is a parameter 2026-12-10 (#63)
+**Status:** Agreed 2026-11-28; built through step 8 (mates and dragging, 2026-12-07) and its refinements (#62, #63, #64), see *Build order*. The rest: the *Mates: the rest* milestone, tracked in [#76](https://github.com/GustavBorgersen/caad/issues/76)
 **Part of:** [04 — Roadmap](04-roadmap.md), phase 2 ("Parts and mates"), which replaces the separate *part studio* and *assembly* phases; builds on [05 — Feature model](05-feature-model.md) and [09 — Design goals](09-design-and-workflow.md)
 
 ## Problem
@@ -119,7 +119,7 @@ place(tray, Location((60, 0, 0), (0, 0, 90)))
 ```
 
 - **A mate is a named top-level statement**, between or after the part blocks. It sits at the top level because it belongs to two parts, not to one part's block. It is a timeline row of its own (link icon, no part stripe) and the first kind of row outside a part block. The GUI writes a new mate at the rollback bar; when the bar is inside a part block, the block is split there (`with lid:` carries on after the mate), as a new part does.
-- **The name is the mate's name everywhere**: the timeline row (`lid_hinge · Revolute box ↔ lid · 60°`), the agent, and phase 3's motion (`lid_hinge.angle`). The mate dialog prefills `<part>_<mate type>` for the part that moves (`lid_revolute`), editable, a Python name as for parts. <kbd>F2</kbd> renames it and its references.
+- **The name is the mate's name everywhere**: the timeline row (`lid_hinge · Revolute box ↔ lid · 60°`), the agent, and motion later (`lid_hinge.angle`). The mate dialog prefills `<part>_<mate type>` for the part that moves (`lid_revolute`), editable, a Python name as for parts. <kbd>F2</kbd> renames it and its references.
 - **Each mate argument is geometry, and the part comes from it.** `revolute(box.edges()…, lid.edges()…)`: the selector already names its part, so the part isn't written twice. The helper finds the part whose shape holds that edge or face (verified: `is_same` finds an edge among its own part's edges and not another part's, even for two copies of one inserted part in the same place). Geometry on no part, or both arguments on one part, is an error at the mate.
 - **What geometry gives** (each verified in the kernel):
   - a straight edge: its line (`Axis(edge)`);
@@ -351,7 +351,7 @@ In the page's kernel (build123d 0.13 in Node, as the tests boot it):
 
 | Question | Options |
 | :-- | :-- |
-| **Interference, exploded views, motion** | Phase 3 items; the mate tree and placements are what they need |
+| **Interference, exploded views, motion** | The *Motion* theme ([#84](https://github.com/GustavBorgersen/caad/issues/84)); the mate tree and placements are what they need |
 
 ## Build order
 
@@ -370,9 +370,9 @@ In the page's kernel (build123d 0.13 in Node, as the tests boot it):
 | **6** (done) | **Import** (08b) | *Insert part* (<kbd>I</kbd>, the Files tree's *Insert into …*), *Import STEP file…* into `imports/` alone; parts listed once they have a solid, the parts list from one part: parts of other designs (linked, aliased on a name clash, loops greyed out) and STEP files copied into `imports/`; assembly STEP as one part or one per body (`caad.step_body`); new blocks `<part>N` at the rollback bar; deleting an import drops its import line, renaming a part follows into importing designs. Agent: the guide's *Importing parts and STEP files*, `list_parts` lists imports | Parts from elsewhere can be inserted and built on |
 | **7** (done) | **Mate syntax** (design) | The brainstorm *Open* asked for, written into this doc (*Mate syntax*): how a mate reads, how it names the geometry on each part, its values | The syntax is agreed |
 | **8** (done 2026-12-07) | **Mates and dragging, first cut** (08c, 08d) | caad's `fastened`, `revolute`, `slider`, `planar` and `place` with placing after the run (`assembly()` outside CAAD); mate rows in the timeline (the link icon, the label with the value), rollback, delete and errors at the mate; the mate dialog (<kbd>M</kbd>: two axes selected make a Revolute, two circular edges a Fastened, two flat faces a Planar; Type, *Attach to*, *Moves*, the value, *Reverse direction*, Range, *Flip part over*; a type change renames `<part>_<type>`); the Fastened mate written for a new part drawn on another (rule 2); the view shows each part placed; selecting a part shows a handle for the first link up its branch with a free direction (*Dragging*), and the release writes the angle, position, x and y, or `place()` row. Agent: the guide's *Mates* | A hinge can be added and dragged in the GUI |
-| **9+** | **The rest of the mates** | Done since 8: Fastened and Revolute of picked geometry (#62), *Sketches on parts that move* (#64), dragging a parameter (#63). To do: Cylindrical and Ball; fix and release in the GUI (a pin in the parts list); turning free parts; a Planar mate's turn (#61); Mirror about a moved part's face (#67); mates in export and the agent's renders (#60) | Parts move as the walk-through describes |
+| **9+** | **The rest of the mates** | Done since 8: Fastened and Revolute of picked geometry (#62), *Sketches on parts that move* (#64), dragging a parameter (#63). The rest is tracked in [#76](https://github.com/GustavBorgersen/caad/issues/76) and its sub-issues (the *Mates: the rest* milestone) | Parts move as the walk-through describes |
 
-*Drawing for the agent* (the roadmap's pen mode) is independent of these and can go in between.
+*Drawing for the agent* ([#80](https://github.com/GustavBorgersen/caad/issues/80)) is independent of these and can go in between.
 
 Each step comes with kernel tests (`app/tests/kernel/`) and UI tests (`app/tests/full/`), like every feature.
 
