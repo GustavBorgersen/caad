@@ -1,7 +1,7 @@
 [
   {
     "name": "get_status",
-    "description": "Is the CAAD page connected, which project and part are open, and is the CAD kernel ready. Call this first if anything fails.",
+    "description": "Is the CAAD page connected, which project and part are open, is the CAD kernel ready, and how many notes the user has left for you on the open design. Call this first if anything fails.",
     "inputSchema": { "type": "object", "properties": {} }
   },
   {
@@ -116,6 +116,42 @@
     "name": "get_selection",
     "description": "What the user has selected in the view: faces/edges with type, area or length, radius, centre, normal or axis, and verified build123d selectors for them (use those in code instead of describing geometry).",
     "inputSchema": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "get_notes",
+    "description": "The user's notes on the open design: places they pinned on the model with what they want, each numbered as the user sees it ('fix 2'). Per note: its text, the part, the point (in the code's coordinates), the face or edge under it with verified selectors (use those in code), its thread and status; and one picture of the user's view with the pins. Call it when the user mentions notes or get_status says there are unread ones. It marks them read.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "all": { "type": "boolean", "description": "Also the resolved notes (default: open ones only)" }
+      }
+    }
+  },
+  {
+    "name": "reply_note",
+    "description": "Answer on one of the user's notes (shown on its pin), and resolve it when it's done: 'Done: the wall is 3 mm now' with resolve=true. Resolve each note you've dealt with; never leave one open that you've finished.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "number": { "type": "integer", "description": "The note's number" },
+        "text": { "type": "string", "description": "Your answer (short)" },
+        "resolve": { "type": "boolean", "description": "Mark it done" }
+      },
+      "required": ["number"]
+    }
+  },
+  {
+    "name": "add_note",
+    "description": "Pin your own note on the model for the user (violet, numbered with theirs): to ask about a place ('is this the face you mean?') or to show where something is. It stays until resolved, unlike highlight; the user's answers show in get_notes.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": { "type": "string", "description": "What you ask or show" },
+        "selector": { "type": "string", "description": "The geometry it's about, e.g. lid.faces().sort_by(Axis.Z)[-1]; the pin goes at its centre unless point is given" },
+        "point": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3, "description": "Where the pin goes, [x, y, z] in the code's coordinates" }
+      },
+      "required": ["text"]
+    }
   },
   {
     "name": "highlight",

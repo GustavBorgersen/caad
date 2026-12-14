@@ -1,6 +1,7 @@
 // The agent's tools, answered by the page. Definitions (names, schemas) are in ../../bridge/tools.json.
 import { text, type ToolHandler, type ToolResult } from "./agent";
 import type { BuildResult, Feature, Kernel, Region, RenderSection, SelectInfo, SnippetParts } from "./kernel";
+import { anchorsOf, describeAnchor, type Note, type Notes } from "./notes";
 import { projectOf, solidParts, type ProjectFile, type Workspace, type WorkspaceIndex } from "./project";
 import type { Pick, RenderView, Viewer } from "./viewer";
 import { VERSION, versionedUrl } from "./version";
@@ -8,6 +9,8 @@ import { VERSION, versionedUrl } from "./version";
 export interface App {
   kernel: Kernel;
   viewer: Viewer;
+  /** The open design's notes for the agent (docs/12). */
+  notes: Notes;
   workspace(): Workspace | null;
   index(): WorkspaceIndex; // its projects and their files by kind
   path(): string | null;
@@ -103,6 +106,38 @@ export function makeTools(app: App): Record<string, ToolHandler> {
     return parts;
   };
 
+  const notesStatus = () => {
+    if (!app.notes.open) return "none (no design open)";
+    const { open, unread } = app.notes.counts();
+    return open ? `${open} open on this design${unread ? `, ${unread} you haven't read: call get_notes` : ""}` : "none open";
+  };
+  const needNotes = () => {
+    needPart();
+    if (!app.notes.open) throw new Error("No design is open.");
+  };
+  /** A note for the agent: who, status, text, what it points at with fresh verified selectors, its thread. */
+  const describeNote = async (note: Note, inPicture: boolean | undefined): Promise<string[]> => {
+    const where = note.point ? `(${note.point.map(fmt).join(", ")})` : "";
+    const moved = note.part && app.viewer.placement(note.part) ? " (as drawn; its mates show the part moved)" : "";
+    const out = [
+      `#${note.n} · ${note.author === "agent" ? "yours" : "from the user"} · ${note.status}${note.author === "user" && !note.read ? " · new" : ""}` +
+        `${inPicture === false ? " · not in the picture" : ""}${app.viewer.isHidden(note.part) ? " · its part is hidden" : ""}`,
+      note.text ? `  "${note.text}"` : "  (no text: the user points here)",
+      `  On ${describeAnchor(note)}${where ? ` at ${where}` : ""}${moved}`,
+    ];
+    for (const a of note.anchors) {
+      let indices: number[] = [];
+      try { indices = (await app.kernel.resolve(a.kind, a.selector)).value; } catch { /* the model changed meanwhile */ }
+      if (!indices.length) { out.push(`  Its ${a.kind} selector ${a.selector} picks nothing in the model now (the model changed); the point is where it was.`); continue; }
+      const info = await app.kernel.select(a.kind, indices);
+      for (const it of info.items) { const { kind, index, ...props } = it; void index; out.push(`  ${kind}: ${JSON.stringify(props)}`); }
+      out.push(`  Selectors (verified against the model; best first${info.selectors.some((x) => x.fragile) ? "; 'position-based' may pick other geometry after edits" : ""}):`);
+      for (const x of info.selectors) out.push(`    ${x.expr}${x.fragile ? "   # position-based" : ""}`);
+    }
+    for (const r of note.thread) out.push(`  ${r.author === "agent" ? "You" : "User"}: ${r.text}`);
+    return out;
+  };
+
   return {
     async get_status() {
       const p = app.workspace();
@@ -115,6 +150,7 @@ export function makeTools(app: App): Record<string, ToolHandler> {
         `Open part: ${path ?? "none"}${project ? ` (project ${project.root || "at the workspace root"})` : path ? " (in no project)" : ""}`,
         `CAD kernel: ${app.kernel.ready ? "ready" : "loading (takes about a minute after the page opens)"}`,
         `Selection: ${app.selection().flatMap((s) => s.items).length} item(s)`,
+        `Notes from the user: ${notesStatus()}`,
       ].join("\n"));
     },
 
@@ -256,6 +292,57 @@ export function makeTools(app: App): Record<string, ToolHandler> {
       const n = (k: number, w: string) => (k ? `${k} ${w}${k > 1 ? "s" : ""}` : "");
       const what = [n(r.faces?.length ?? 0, "face"), n(r.edges?.length ?? 0, "edge")].filter(Boolean).join(" and ");
       return text(what ? `Highlighted ${what} in blue for the user.` : "The selector matched nothing in the shown part.", !what);
+    },
+
+    async get_notes({ all = false }: { all?: boolean } = {}): Promise<ToolResult> {
+      needNotes();
+      await needKernel();
+      const notes = app.notes.all.filter((x) => all || x.status === "open");
+      const { open } = app.notes.counts();
+      const resolved = app.notes.all.length - open;
+      if (!notes.length) return text(`No ${all ? "" : "open "}notes on ${app.path()}${!all && resolved ? ` (${resolved} resolved: all=true lists them)` : ""}. The user adds them with the Note tool (C) or by right-clicking the part.`);
+      const marks = app.notes.pinMarks(notes);
+      const picture = app.viewer.renderImage("current", 800, 600, marks);
+      const shown = new Map(marks.map((m) => [m.n, m.shown]));
+      const out = [`Notes on ${app.path()}: ${open} open${resolved ? `, ${resolved} resolved` : ""}. The user sees each as a numbered pin; the picture is their view with the pins.`,
+        "Points are in the code's coordinates. Answer with reply_note (resolve=true when done); ask with add_note.", ""];
+      for (const note of notes) out.push(...(await describeNote(note, shown.get(note.n))), "");
+      app.notes.markRead(notes.map((x) => x.n));
+      return { content: [{ type: "image", data: picture, mimeType: "image/png" }, { type: "text", text: out.join("\n").trimEnd() }] };
+    },
+
+    async reply_note({ number, text: answer, resolve = false }: { number: number; text: string; resolve?: boolean }) {
+      needNotes();
+      if (!app.notes.get(number)) throw new Error(`There is no note ${number} on ${app.path()}. get_notes lists them.`);
+      if (!answer?.trim() && !resolve) throw new Error("Give a text, or resolve=true.");
+      app.notes.reply(number, "agent", answer ?? "", resolve);
+      return text(`${answer?.trim() ? "Answered" : "Resolved"} note ${number}${answer?.trim() && resolve ? " and resolved it" : ""}: the user sees it on the note's pin.`);
+    },
+
+    async add_note({ text: words, selector, point }: { text: string; selector?: string; point?: [number, number, number] }) {
+      needNotes();
+      if (!words?.trim()) throw new Error("A note needs a text.");
+      if (!selector && !point) throw new Error("Give a selector (the geometry the note is about), a point, or both.");
+      await needKernel();
+      let anchors: ReturnType<typeof anchorsOf> = [], part: string | null = null, at = point ?? null;
+      if (selector) {
+        const r = await app.kernel.highlightIndices(selector);
+        if (r.error) throw new Error(r.error);
+        const infos = [];
+        if (r.faces?.length) infos.push(await app.kernel.select("face", r.faces));
+        if (r.edges?.length) infos.push(await app.kernel.select("edge", r.edges));
+        if (!infos.length) throw new Error("The selector picks nothing in the shown model.");
+        anchors = anchorsOf(infos);
+        const first = infos[0].items[0];
+        part = typeof first.part === "string" ? first.part : null;
+        if (!at) {
+          const v = (k: string) => first[k] as [number, number, number] | undefined;
+          const [s, e] = [v("start"), v("end")];
+          at = first.kind === "face" ? v("center") ?? null : first.type === "LINE" && s && e ? [(s[0] + e[0]) / 2, (s[1] + e[1]) / 2, (s[2] + e[2]) / 2] : s ?? null;
+        }
+      }
+      const note = app.notes.create({ author: "agent", text: words.trim(), part, point: at, anchors });
+      return text(`Added note ${note.n} for the user (a violet pin${at ? ` at (${at.map(fmt).join(", ")})` : ""}${part ? ` on ${part}` : ""}). Their answers show in get_notes.`);
     },
 
     async render(args: { view?: RenderView; width?: number; height?: number; path?: string; snippet?: string; section?: RenderSection; region?: Region; zoom?: number }): Promise<ToolResult> {

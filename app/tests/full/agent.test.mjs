@@ -113,6 +113,39 @@ async function run() {
     check(r.text.includes("bracket.faces()"), "get_selection", r.text);
   });
 
+  step("notes (docs/12): the user pins one; the agent reads it, answers, resolves it and pins its own", async () => {
+    let r = await call("get_notes");
+    check(/^No open notes on caad-examples\/designs\/bracket\.py/.test(r.text), "no notes yet", r.text);
+    const box = await (await page.$("#view canvas")).boundingBox();
+    await page.keyboard.press("Escape"); // the selection
+    await page.keyboard.press("c");
+    await page.mouse.click(box.x + box.width * 0.33, box.y + box.height * 0.72); // the base plate
+    await page.waitForSelector(".note-card textarea.text", { timeout: 10_000 });
+    await page.keyboard.type("make the plate 6 mm thick");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape"); // the Note tool
+    r = await call("get_status");
+    check(r.text.includes("Notes from the user: 1 open on this design, 1 you haven't read: call get_notes"), "get_status counts the unread note", r.text);
+    r = await call("get_notes");
+    check(image(r, "agent-notes.png"), "get_notes: a picture of the user's view with the pins");
+    check(r.text.includes("#1 · from the user · open · new") && r.text.includes('"make the plate 6 mm thick"') && r.text.includes("On bracket · face at (") &&
+      /face: \{[^}]*"type":"PLANE"/.test(r.text) && /\n    bracket\.faces\(\)/.test(r.text), "get_notes: the note, its face and verified selectors", r.text);
+    r = await call("get_status");
+    check(r.text.includes("Notes from the user: 1 open on this design") && !r.text.includes("haven't read"), "read now", r.text);
+    r = await call("reply_note", { number: 1, text: "Done: thickness = 6", resolve: true });
+    check(r.text.startsWith("Answered note 1 and resolved it"), "reply_note", r.text);
+    const n1 = await page.evaluate(() => { const n = window.caad.notes.get(1); return { status: n.status, thread: n.thread.map((t) => `${t.author}: ${t.text}`), seen: n.seen }; });
+    check(n1.status === "resolved" && n1.thread.join() === "agent: Done: thickness = 6" && !n1.seen, "the user's note shows the answer, resolved and not yet seen", n1);
+    check(await page.$eval('.note-pin[data-n="1"]', (p) => p.classList.contains("resolved") && p.classList.contains("unseen")), "its pin shows both");
+    r = await call("add_note", { text: "round these too?", selector: "bracket.edges().filter_by(Axis.Z)" });
+    check(r.text.startsWith("Added note 2 for the user (a violet pin at ("), "add_note", r.text);
+    check(await page.$eval('.note-pin[data-n="2"]', (p) => p.classList.contains("agent") && !p.hidden), "the agent's pin is violet and shown");
+    r = await call("get_notes", { all: true });
+    check(r.text.includes("#1 · from the user · resolved") && r.text.includes("You: Done: thickness = 6") && r.text.includes("#2 · yours · open") && /bracket · (\d+ edges|edge)/.test(r.text), "all notes, with the thread", r.text);
+    r = await call("reply_note", { number: 9, text: "x" });
+    check(r.isError && r.text.includes("There is no note 9"), "reply_note refuses a note that isn't there", r.text);
+  });
+
   step("write_part, edit_feature, export_part, open_part", async () => {
     let r = await call("write_part", { path: "caad-examples/designs/plate2.py", code: "from build123d import *\n\nwith BuildPart() as plate:\n    Box(60, 40, 5)\n    with GridLocations(44, 24, 2, 2):\n        Hole(2.2)\n    fillet(plate.edges().filter_by(Axis.Z), radius=4)\n" });
     check(r.text.includes("caad-examples/designs/plate2.py: built OK") && r.text.includes("60 × 40 × 5"), "write_part new part", r.text);
