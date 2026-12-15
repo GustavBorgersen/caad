@@ -191,5 +191,26 @@ async function run() {
     check(r.text.includes("built OK") && r.text.includes("2 parts (box, lid)") && r.text.includes("Timeline of the parts 'box', 'lid'") && /extrude\s+\[lid\] Extrude sk1/.test(r.text), "parts in the build result", r.text);
     r = await call("run_snippet", { code: "round((box.part & lid.part).volume, 3), round(box.part.distance_to(lid.part), 3)" });
     check(/\((0|0\.0), 0\.0\)/.test(r.text), "the guide's in-design fit check: no overlap, touching", r.text);
+
+    // render with zoom (or a section) draws each part in its own colour, as the view does (#109).
+    r = await call("write_part", { path: "caad-examples/designs/box.py", code: code + '\nfrom caad import color\ncolor(box, "royalblue")\ncolor(lid, "gold")\n' });
+    check(r.text.includes("built OK"), "the parts coloured", r.text);
+    r = await call("render", { view: "iso", zoom: 1.2 });
+    check(image(r, "agent-render-colours.png"), "a zoomed render of the design");
+    const shades = await page.evaluate(async (data) => {
+      const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+      const c = Object.assign(document.createElement("canvas"), { width: img.width, height: img.height });
+      const g = c.getContext("2d");
+      g.drawImage(img, 0, 0);
+      const px = g.getImageData(0, 0, img.width, img.height).data;
+      let blue = 0, gold = 0;
+      for (let i = 0; i < px.length; i += 4) {
+        const [R, G, B] = [px[i], px[i + 1], px[i + 2]];
+        if (B > R + 60 && B > G + 20) blue++;
+        if (R > B + 80 && G > B + 60 && Math.abs(R - G) < 70) gold++;
+      }
+      return { blue, gold };
+    }, r.content.find((c) => c.type === "image").data);
+    check(shades.blue > 2000 && shades.gold > 2000, "both parts in their own colours, not one", shades);
   });
 }
