@@ -1,8 +1,8 @@
 // Icons (docs/10-visual-system.md): Lucide for everything general, and the CAD icons Lucide doesn't have, drawn to
 // its rules (24 px grid, 2 px stroke, round caps and joins). All bundled: nothing is fetched.
 import {
-  ArrowLeftRight, Box, Check, ChevronDown, ChevronRight, Circle, Code, Copy, Crosshair, Download, Ellipsis, Eye, EyeOff, FileCode, FileCog,
-  FileBox, FileDown, Folder, FolderOpen, History, Import, Keyboard, Link, Lock, Maximize, MessageSquare, Monitor, Moon, MousePointer2, Move, Palette, Pencil, Plus, Redo2, Scissors,
+  ArrowLeftRight, Box, Check, ChevronDown, ChevronRight, Circle, Code, Copy, Crosshair, Download, Ellipsis, Eraser, Eye, EyeOff, FileCode, FileCog,
+  FileBox, FileDown, Folder, FolderOpen, History, Import, Keyboard, Link, Lock, Maximize, MessageSquare, MessagesSquare, Monitor, Moon, MousePointer2, Move, Palette, PenLine, Pencil, Plus, Redo2, Scissors,
   Settings, Sparkles, Square, Sun, Trash2, TriangleAlert, Undo2, X, type IconNode,
 } from "lucide";
 
@@ -16,7 +16,7 @@ const ICONS = {
   alert: TriangleAlert, swap: ArrowLeftRight, agent: Sparkles, plus: Plus, trash: Trash2, rename: Pencil, copy: Copy,
   target: Crosshair, check: Check, x: X, history: History, sun: Sun, moon: Moon, monitor: Monitor, download: Download,
   keyboard: Keyboard, fit: Maximize, palette: Palette, eye: Eye, eyeOff: EyeOff, select: MousePointer2, trim: Scissors, circle: Circle, rect: Square,
-  mate: Link, place: Move, note: MessageSquare,
+  mate: Link, place: Move, note: MessageSquare, notes: MessagesSquare, pen: PenLine, eraser: Eraser,
   // CAD (CAAD's own, Lucide style)
   sketch: own('<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>'),
   extrude: own('<path d="M4 17l8 4 8-4-8-4z"/><path d="M12 13V3"/><path d="M8.5 6.5L12 3l3.5 3.5"/>'),

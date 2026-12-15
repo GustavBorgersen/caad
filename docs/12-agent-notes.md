@@ -1,7 +1,7 @@
 # CAAD — Notes for the agent
 
 **Date:** 2026-12-14
-**Status:** Agreed (the decisions below, 2026-12-14); not built. Tracked in the *Agent interaction* milestone ([#80](https://github.com/GustavBorgersen/caad/issues/80))
+**Status:** Agreed (the decisions below, 2026-12-14); being built step by step. Tracked in the *Agent interaction* milestone ([#80](https://github.com/GustavBorgersen/caad/issues/80))
 **Part of:** [04 — Roadmap](04-roadmap.md), the *Agent interaction* theme; builds on [09 — Design goals](09-design-and-workflow.md) (one loop, context menus, one visual language) and [10 — Visual system](10-visual-system.md) (the agent's violet)
 
 ## Problem
@@ -64,21 +64,24 @@ One tool for pins and strokes, so drawing and commenting never need a mode switc
 - **The geometry under it.** The faces a stroke passes over and the edges it crosses or follows (within a few pixels on screen) are kept as selectors. A stroke that closes on itself (a circle, a lasso) also takes what's inside it that you could see when drawing: "these three edges", not just pixels.
 - **The view it was drawn in** is kept with the note, so the agent's picture shows it as you saw it.
 - Smoothing as you draw, no shape recognition: what you drew is what you meant.
+- **At once**: the note and its card show as the stroke ends; the geometry under it (verified selectors take the kernel a moment) is added when it comes.
+- **Drawing on a note again**: with a note's card open and the Note tool on (a click on its pin, or the card's pen button, which starts the tool), strokes join that note; its pin stays where it is. The card's eraser takes the last stroke away (with *Undo*), and what the note points at is worked out again from the strokes left.
 
 ## The view and the list
 
-- **Pins**: a numbered badge at the point with a short leader, drawn over the model like the sketch editor's labels. Hover shows the text and marks the anchored geometry (goal 8's hover); a click opens the note. Strokes are drawn over the part, thin, in the same colour.
+- **Pins**: a numbered badge at the point with a short leader, drawn over the model like the sketch editor's labels. Hover shows the text and marks the anchored geometry (goal 8's hover); a click opens the note. Strokes are drawn on the model in the 3D view, in the same colour with a halo: the part hides them where they go behind it (pins always show).
 - **Colours**: your notes in *ink*: the theme's text colour with a halo, so they read on every part colour and aren't a state colour; the agent's in its violet (`--agent`, doc 10), like everything else the agent does. A resolved note's pin is hollow and faded; a note whose geometry changed is dashed (*After edits*). New tokens (`--note`, `--note-halo`) go into doc 10, checked for contrast.
-- **The notes list**: a *Notes* chip at the top of the view shows the open notes' count and whether an agent is connected and has read them (a violet tick). A click opens the list, docked on the right where the dialogs dock (goal 4: nothing stays over the model). Each row: the number, the start of the text, the anchor (`lid · face`), the thread, *Resolve* / *Reopen*, *Delete*. A click on a row turns the view to the note (the stored view for strokes) and marks its geometry. *Clear resolved* at the bottom.
-- **Hidden notes**: a show/hide toggle in the list hides pins and strokes in the view; they still reach the agent.
+- **The notes list**: once the design has notes, a *Notes* tab at the view's right edge, under the code's tab, shows the open notes' count in a badge on its corner, violet once a connected agent has read them; the tab is as wide as the view cube and the code's tab above it. It works as the code pane does (no toolbar button: the toolbar stays uncluttered): a click opens the list, docked on the right (goal 4: nothing stays over the model), and the tab hides; the chevron in the list's head or <kbd>Esc</kbd> folds it away again. A dialog that opens takes the dock from it. It says whether an agent is connected and has read the notes. Each row: the number, the text, the anchor (`lid · face · 2 strokes`), *changed* if so, the thread, *Resolve* / *Reopen*, *Delete*; open notes first. Hovering a row marks its geometry; a click turns the view to the note (the stored view for strokes, else its point to the middle) and opens its card. *Clear resolved* at the bottom (at once, with *Undo*).
+- **Hidden notes**: a show/hide toggle in the list hides pins and strokes in the view; they still reach the agent. Hidden stays hidden: the Note tool doesn't show them again. While they are hidden, the note being worked on shows (one being drawn, or opened from the list, while its card is open), and the *Notes* tab looks dimmed.
 - **Deleting** happens at once with *Undo* in the message (goal 10). Notes aren't code, so they aren't in the file's undo history.
 
 ## After edits
 
 A note keeps both what it points at (selectors, a feature name, lines with their text) and where it was (the point in the part's coordinates, and a fingerprint of the geometry: type, area or length, centre).
 
-- After each rebuild, a note's selectors are evaluated again. Same geometry: nothing changes.
-- Different or none: the note keeps its point, takes the face or edge nearest to it on the same part, and is marked **changed** (a dashed pin; "the face this pointed at changed" in the list). It is never deleted or moved to another part by itself.
+- After each rebuild of the whole model without errors (not a rollback, a dialog's preview or while sketching), a note's selectors are evaluated again and compared with the fingerprint. Same geometry: nothing changes.
+- The same kinds and number of items, each moved or resized only a little (its plane or centre within 5 % of the model's size): the note **follows** it, without a mark. A pin moves onto it; strokes stay as drawn. A face that moved when a thickness changed is still the face you meant; selectors exist to follow geometry through such edits.
+- Different (gone, or something else far away) or none: the note keeps its point, takes the face or edge nearest to it on the same part, keeps what it pointed at before (for the agent), and is marked **changed** (a dashed pin and dashed strokes; "the face this pointed at changed" in the list and the card), and unread for the agent. The mark goes when the note is resolved or reopened, its text edited, or the agent answers. It is never deleted or moved to another part by itself.
 - Its part deleted or renamed away: the note stays in the list, marked, with its last picture.
 - Code-line notes find their lines again by their text; failing that they stay at the line numbers, marked.
 
@@ -95,7 +98,7 @@ A note keeps both what it points at (selectors, a feature name, lines with their
 | Tool | Does |
 | :-- | :-- |
 | `get_status` | Also says how many open notes the open design has, and how many the agent hasn't read |
-| `get_notes` | The open design's notes (open ones by default; `all` for resolved too): per note its number, author, text, thread, status, the anchor (part, kind, selectors verified as in `get_selection`, the point, the feature or the lines), *changed* if so; and **one picture** of the model with the notes drawn on it, numbered. Marks them read |
+| `get_notes` | The open design's notes (open ones by default; `all` for resolved too): per note its number, author, text, thread, status, the anchor (part, kind, selectors verified as in `get_selection`, the point, the feature or the lines), *changed* if so with what it pointed at before; and **one picture** of the user's view with the notes drawn on it, numbered, strokes included. A drawn note whose view differs from the user's now (or that isn't in the picture) adds a picture of the view it was drawn in, at most three. Marks them read |
 | `reply_note` | Adds the agent's answer to a note's thread; `resolve: true` resolves it ("Done: fillet 2 mm") |
 | `add_note` | The agent's own note, on a selector or a point, with text: to ask or to show. Violet, numbered like yours |
 
@@ -124,7 +127,8 @@ Later in the theme: a Claude Code `UserPromptSubmit` hook that asks the page, th
 | **One tool** | The Note tool (<kbd>C</kbd>): a click pins, a drag draws |
 | **Numbers** | Per design, never reused |
 | **Anchors in part coordinates** | Notes move with their part |
-| **After edits** | Re-evaluated; nearest geometry and *changed* when it moved; never deleted by themselves |
+| **After edits** | Re-evaluated; follow geometry that only moved a little; nearest geometry and *changed* when it is gone; never deleted by themselves |
+| **Short-lived** | Notes are a way to talk with the agent, not documentation of the design: strokes stay as drawn when the model changes (only pins follow), and resolved notes are cleared (2026-12-15) |
 
 ## Build order
 

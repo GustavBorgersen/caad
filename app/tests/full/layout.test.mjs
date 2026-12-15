@@ -53,7 +53,7 @@ step("right-click a flat face: the menu offers what fits it; Sketch on face star
   await page.mouse.click(x, y, { button: "right" });
   await page.waitForSelector(".menu", { timeout: 5000 });
   const items = await menuLabels();
-  check(items.join() === "Sketch on face,Extrude face,Plane from face,View normal to,Copy selector,Note here…,Export STEP,Export STL,Rename,Colour…,Hide", "face commands, a note, then its part's", items);
+  check(items.join() === "Sketch on face,Extrude face,Plane from face,View normal to,Copy selector,Note here…,Draw…,Export STEP,Export STL,Rename,Colour…,Hide", "face commands, a note, then its part's", items);
   const headers = await page.$$eval(".menu .h", (hs) => hs.map((h) => h.textContent));
   check(headers.join() === "Face · plane,bracket · part", "the menu says what is under the mouse, and its part", headers);
   await page.waitForFunction(() => window.caad.state.selection.length === 1, { timeout: 10_000 });
@@ -85,7 +85,7 @@ step("right-click the empty view: standard views; the view cube turns with the c
   const [x, y] = await canvasAt(0.04, 0.5);
   await page.mouse.click(x, y, { button: "right" });
   await page.waitForSelector(".menu", { timeout: 5000 });
-  check((await menuLabels()).join() === "Fit,Isometric,Front,Top,Right,Keyboard shortcuts", "view commands", await menuLabels());
+  check((await menuLabels()).join() === "Fit,Isometric,Front,Top,Right,Draw…,Keyboard shortcuts", "view commands, and Draw… (notes)", await menuLabels());
   await clickMenu("Top");
   await still(); // the camera moves for 250 ms (longer when the machine is busy): check where it ends, not on the way
   check((await camDir())[2] === 1, "Top: looking straight down", await camDir());
