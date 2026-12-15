@@ -20,6 +20,7 @@ import { VERSION } from "./version";
 import { Sketcher, TOOLS } from "./sketcher";
 import { onThemeChange, setTheme, themeChoice, type ThemeChoice } from "./theme";
 import { focusedFeature, focusedPart, markCursor, renderParts, renderTimeline, type AddKind } from "./timeline";
+import { Notes, notesKey } from "./notes";
 import { makeTools } from "./tools";
 import { ask, esc, inlineName, lastMessage, menu, message, mountMessages, popover, shortcutSheet, type MenuItem, type MenuSection } from "./ui";
 import { ViewCube } from "./viewcube";
@@ -35,6 +36,8 @@ mountMessages($("messages"));
 const kernel = new Kernel();
 const viewer = new Viewer($("view"));
 new ViewCube($("viewcube"), viewer);
+const notes = new Notes(viewer, kernel, $("view"), (text) => say(text)); // notes for the agent (docs/12)
+notes.onChange = () => refreshCommands(); // the Note tool's active state in the toolbar
 const editor = new Editor($("editor"));
 const history = new History();
 
@@ -110,6 +113,7 @@ async function rebuild(): Promise<BuildResult | null> {
   if (!r) return null; // replaced by a newer build
   state.result = r;
   viewer.setMesh(r.mesh, state.fitNext && !!r.mesh, false, r.assembly?.placements);
+  void notes.show(state.workspace ? notesKey(state.workspace.name, state.path) : null);
   viewer.setPartColors(r.colors);
   viewer.setSketches(r.sketches, state.fitNext && !r.mesh); // a part with only sketches: frame those
   viewer.setPlanes(r.planes);
@@ -135,6 +139,7 @@ async function rebuild(): Promise<BuildResult | null> {
 /** A file that isn't Python (pyproject.toml): its text in the code pane, nothing to build. */
 function showNotPart() {
   state.result = null;
+  void notes.show(null);
   viewer.setMesh(null, false);
   viewer.setSketches([], false);
   viewer.setPlanes([]);
@@ -404,6 +409,7 @@ const files = new FilesPanel($("parts"), {
 /** A file or folder was renamed (`to`) or deleted (null): the open file, its history and its marks follow it. */
 async function onMoved(from: string, to: string | null) {
   history.move(from, to);
+  if (to && state.workspace) await notes.move(state.workspace.name, from, to);
   const follow = (p: string) => p === from ? to : p.startsWith(from + "/") ? (to ? to + p.slice(from.length) : null) : p;
   for (const set of [state.failed]) for (const p of [...set]) { const q = follow(p); set.delete(p); if (q) set.add(q); }
   for (const [p, v] of [...state.agent]) { const q = follow(p); state.agent.delete(p); if (q) state.agent.set(q, v); }
@@ -416,6 +422,7 @@ async function onMoved(from: string, to: string | null) {
 
 function closePart() {
   state.path = null;
+  void notes.show(null);
   state.result = null;
   editor.setText("");
   viewer.setMesh(null, false);
@@ -521,6 +528,7 @@ async function openPart(path: string, rollback: number | null = null): Promise<B
   if (!state.workspace) return null;
   if (sketcher.active) sketcher.cancel();
   if (featureDialog.open) featureDialog.cancel();
+  if (notes.toolActive) notes.stopTool();
   flushTyping();
   state.path = path;
   state.upto = rollback;
@@ -1147,7 +1155,7 @@ function refreshUndo() {
 // --- Agent ---------------------------------------------------------------------------------------------------------
 
 const agents = new Agents(makeTools({
-  kernel, viewer,
+  kernel, viewer, notes,
   workspace: () => state.workspace,
   index: () => state.index,
   exportPart,
@@ -1502,6 +1510,12 @@ register({
   enabled: hasPart, run: () => addMate(),
 });
 register({
+  id: "note", label: "Note", icon: "note", key: "c", mode: "part", toolbar: "more",
+  title: "Notes for the agent: click the part to pin a note there, then tell the agent to read your notes",
+  enabled: () => notes.toolActive || (hasPart() && !viewer.tool), active: () => notes.toolActive,
+  run: () => { if (notes.toolActive) notes.stopTool(); else notes.startTool(); },
+});
+register({
   id: "insert", label: "Insert part", icon: "import", key: "i", mode: "part", toolbar: "more",
   title: "A part of another design (linked) or a STEP file, as a part of its own, at the rollback bar",
   enabled: hasPart, run: (anchor) => insertCommand(anchor),
@@ -1530,7 +1544,7 @@ register(
   { id: "shortcuts", label: "Keyboard shortcuts", icon: "keyboard", key: "?", run: () => shortcutSheet() },
   { id: "code", label: "Show or hide the code", icon: "code", key: "ctrl+j", run: () => showCode(document.body.classList.contains("code-hidden")) },
   { id: "escape", label: "Back out: cancel the dialog, clear the selection", key: "escape", mode: "part",
-    run: () => { if (featureDialog.open) featureDialog.cancel(); else if (!$("project-panel").hidden) { $("project-panel").hidden = true; } else clearSelection(); } },
+    run: () => { if (notes.toolActive) notes.stopTool(); else if (featureDialog.open) featureDialog.cancel(); else if (!$("project-panel").hidden) { $("project-panel").hidden = true; } else clearSelection(); } },
   { id: "rename", label: "Rename the file, part or feature", key: "f2", mode: "part", enabled: () => !!files.focused() || !!focusedNamed() || !!focusedPart($("part-list")), run: () => {
     const p = focusedPart($("part-list"));
     if (p) { renamePart(p); return; }
@@ -1604,6 +1618,11 @@ viewer.onContext = (pick, ev) => {
   const header = `${pick.kind === "face" ? "Face" : "Edge"} · ${pick.type.toLowerCase()}`;
   const owner = viewer.partOf(part);
   const partSection: MenuSection[] = owner ? [{ header: `${owner} · part`, items: partMenuItems(owner) }] : [];
+  const several = viewer.selection.length > 1 && viewer.selection.some((p) => p.kind === part.kind && p.index === part.index);
+  const noteSection: MenuSection = { items: notes.open ? [
+    { label: "Note here…", icon: "note", run: () => void notes.addAt(part) },
+    ...(several ? [{ label: "Note on selection…", icon: "note" as const, meta: `${viewer.selection.length} items`, run: () => void notes.addAt(part, state.selection) }] : []),
+  ] : [] };
   menu(at, [{ header, items: pick.kind === "face" ? [
     { label: "Sketch on face", icon: "sketch", key: "s", disabled: !flat || !hasPart(), run: later(() => run("sketch")) },
     { label: "Extrude face", icon: "extrude", key: "e", disabled: !hasPart(), run: later(() => run("extrude")) },
@@ -1616,7 +1635,7 @@ viewer.onContext = (pick, ev) => {
     { label: "Chamfer", icon: "chamfer", disabled: !hasPart(), run: later(() => run("chamfer")) },
     "-",
     copy,
-  ] }, ...partSection]);
+  ] }, noteSection, ...partSection]);
 };
 
 // --- The top bar, the rail and the dock ---------------------------------------------------------------------------------
@@ -1762,5 +1781,5 @@ crumb();
 startUp();
 
 // For tests and debugging in the console.
-Object.assign(window, { caad: { editor, viewer, kernel, state, rebuild, openPart, applyCode, agents, sketcher, startSketch, editFeature, featureDialog,
+Object.assign(window, { caad: { editor, viewer, kernel, state, rebuild, openPart, applyCode, agents, sketcher, notes, startSketch, editFeature, featureDialog,
   version: VERSION, regionPicker: () => regionPicker, files, history, refresh: refreshBrowser, undo, redo, commands: { run, command, currentMode, tooltip }, lastMessage, setWorkspace, examples, setTab } });

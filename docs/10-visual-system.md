@@ -86,6 +86,7 @@ All colours are tokens: CSS custom properties on `:root`, redefined for the dark
 | `--accent-text` | `#1d4ed8` | `#6ea8ff` | Accent-coloured text, also on `--accent-soft` |
 | `--on-accent` | `#ffffff` | `#0b1220` | Text and icons on `--accent` |
 | `--agent` / `--agent-soft` | `#7c3aed` / `#f1eafe` | `#a78bfa` / `#2a2140` | "The agent did this", and the agent's status |
+| `--note` / `--note-halo` | `#1b2028` / `#ffffff` | `#e6e9ee` / `#111418` | The user's notes for the agent ([12](12-agent-notes.md)): pins in ink with a halo, readable on every part colour; not a state colour. The agent's notes use `--agent` |
 | `--ok` | `#15803d` | `#4ade80` | Built, connected |
 | `--err` | `#c62828` | `#f87171` | Errors, destructive menu items |
 

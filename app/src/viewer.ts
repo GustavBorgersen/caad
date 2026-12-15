@@ -29,6 +29,9 @@ export interface PointerTool {
 
 /** A face or edge of the part, or a region of a sketch no feature uses yet (`sketch`, and `at`: a point inside it in
  * the sketch's own coordinates, for regions(sk1, ...)). */
+/** A numbered pin to draw into a rendered picture (notes, docs/12): where it is shown; `shown` is set by the render. */
+export type PinMark = { at: THREE.Vector3; label: string; agent: boolean; resolved: boolean; shown?: boolean };
+
 export type Pick = { kind: "face" | "edge" | "region"; index: number; type: string; point: [number, number, number]; sketch?: string; at?: [number, number] };
 
 /** A 4×4 row-major matrix as three's. */
@@ -141,6 +144,7 @@ export class Viewer {
   }
   private hovered: Pick | null = null;
   private agent: Pick[] = [];
+  private noted: Pick[] = []; // a note's geometry, while its pin is hovered (docs/12): drawn as hovered
   private faded = false;
   private fresh = new Set<number>(); // faces a dialog's preview adds or changes (drawn in the preview colour)
   private previewBase: Set<string> | null = null; // the faces before the edited feature, as keys (see faceKey)
@@ -152,9 +156,11 @@ export class Viewer {
   onCameraChange: () => void = () => {};
   /** Called on every camera change, besides onCameraChange (the view cube). */
   private viewListeners = new Set<() => void>();
+  /** Called when the model changes or parts move or hide (notes' pins follow). */
+  private sceneListeners = new Set<() => void>();
 
   constructor(private el: HTMLElement) {
-    this.markedMaterials = [0, 1, 2].map(() => this.lineMaterial({ linewidth: MARKED_EDGE_PX, depthTest: true }));
+    this.markedMaterials = [0, 1, 2, 3].map(() => this.lineMaterial({ linewidth: MARKED_EDGE_PX, depthTest: true }));
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true }); // transparent: the view's gradient shows through
     this.renderer.setPixelRatio(window.devicePixelRatio);
     this.renderer.setClearColor(0x000000, 0);
@@ -188,7 +194,8 @@ export class Viewer {
     this.hovered = null;
     this.selection = [];
     this.agent = []; // the page restores the selection after a rebuild (see setSelection)
-    if (!mesh) { this.render(); return; }
+    this.noted = [];
+    if (!mesh) { this.render(); for (const f of this.sceneListeners) f(); return; }
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.BufferAttribute(mesh.positions, 3));
@@ -234,6 +241,7 @@ export class Viewer {
     this.recolor();
     if (fit) this.fit(mesh.bbox);
     this.render();
+    for (const f of this.sceneListeners) f();
   }
 
   /** Where a part is shown relative to where it was drawn; null when it hasn't moved (or there is no part). */
@@ -283,6 +291,7 @@ export class Viewer {
     this.edges.geometry.computeBoundingSphere();
     this.updateMarkedEdges();
     this.render();
+    for (const f of this.sceneListeners) f();
   }
 
   /** A part where it is shown, in the coordinates of `frame` (world): its box, and how far out from Z it reaches. */
@@ -349,6 +358,14 @@ export class Viewer {
 
   /** Highlight geometry on behalf of the agent (shown in blue until the user clicks). */
   highlight(picks: Pick[]) { this.agent = picks; this.recolor(); this.render(); }
+
+  /** Mark a note's geometry as hovered while its pin is (docs/12); [] clears it. */
+  markNote(picks: Pick[]) {
+    if (!picks.length && !this.noted.length) return;
+    this.noted = picks;
+    this.recolor();
+    this.render();
+  }
 
   private sketchLines: LineSegments2 | null = null;
   /** The regions of the sketches no feature uses yet: a faint fill each, to pick (select, then extrude). */
@@ -571,6 +588,23 @@ export class Viewer {
   /** The camera's direction and up, for the view cube. */
   get orientation(): { quaternion: THREE.Quaternion } { return { quaternion: this.camera.quaternion }; }
   onView(f: () => void): () => void { this.viewListeners.add(f); return () => { this.viewListeners.delete(f); }; }
+  /** Call `f` when the model is replaced, or its parts move or are hidden; returns a function that stops it. */
+  onScene(f: () => void): () => void { this.sceneListeners.add(f); return () => { this.sceneListeners.delete(f); }; }
+
+  /** Whether the model hides a point from `cam` (the view's camera by default): a face nearer along the ray to it. */
+  occluded(at: THREE.Vector3, cam: THREE.Camera = this.camera): boolean {
+    if (!this.faces) return false;
+    cam.updateMatrixWorld();
+    const from = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+    const dir = at.clone().sub(from), dist = dir.length();
+    if (dist < 1e-9) return false;
+    const ray = new THREE.Raycaster(from, dir.normalize(), 0, dist);
+    const hit = ray.intersectObject(this.faces)[0];
+    return !!hit && hit.distance < dist - Math.max(1e-3, dist * 1e-3);
+  }
+
+  /** Whether a part is hidden in the view (the parts list's eye). */
+  isHidden(part: string | null | undefined): boolean { return !!part && this.hiddenNames.has(part); }
 
   /** Repaint with the theme's colours. */
   private retheme() {
@@ -596,7 +630,7 @@ export class Viewer {
    * PNG (base64, no data: prefix) for the agent. "current" is the user's camera; named views frame the
    * whole part from that side. The user's view is not changed.
    */
-  renderImage(view: RenderView = "current", width = 800, height = 600): string {
+  renderImage(view: RenderView = "current", width = 800, height = 600, pins: PinMark[] = []): string {
     const offscreen = this.offscreenRenderer();
     offscreen.setSize(width, height, false);
     const cam = this.camera.clone();
@@ -629,7 +663,46 @@ export class Viewer {
     this.lineResolution.copy(res);
     this.scene.remove(cam);
     this.camera.add(this.sun);
+    if (pins.length) return this.drawPins(offscreen.domElement, cam, pins);
     return offscreen.domElement.toDataURL("image/png").split(",")[1];
+  }
+
+  /**
+   * A rendered picture with numbered pins drawn over it (notes, docs/12): each at its point, faded where the model
+   * hides it. Sets each pin's `shown` (in the picture or not).
+   */
+  private drawPins(picture: HTMLCanvasElement, cam: THREE.PerspectiveCamera, pins: PinMark[]): string {
+    const w = picture.width, h = picture.height;
+    const canvas = Object.assign(document.createElement("canvas"), { width: w, height: h });
+    const g = canvas.getContext("2d")!;
+    g.drawImage(picture, 0, 0);
+    const style = getComputedStyle(document.documentElement);
+    const ink = style.getPropertyValue("--note").trim() || "#1b2028", halo = style.getPropertyValue("--note-halo").trim() || "#ffffff";
+    const agent = style.getPropertyValue("--agent").trim() || "#7c3aed";
+    const r = 13; // a badge's radius: big enough to read in an 800 px picture
+    g.font = `600 ${r + 2}px system-ui, sans-serif`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    for (const pin of pins) {
+      const p = pin.at.clone().project(cam);
+      const x = ((p.x + 1) / 2) * w, y = ((1 - p.y) / 2) * h;
+      pin.shown = p.z < 1 && x >= 0 && x <= w && y >= 0 && y <= h;
+      if (!pin.shown) continue;
+      g.globalAlpha = this.occluded(pin.at, cam) || pin.resolved ? 0.45 : 1;
+      const cx = x + 1.6 * r, cy = y - 1.6 * r; // the badge up and to the right, a leader to the point
+      g.lineWidth = 4; g.strokeStyle = halo;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(cx, cy); g.stroke();
+      g.lineWidth = 2; g.strokeStyle = pin.agent ? agent : ink;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(cx, cy); g.stroke();
+      g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fillStyle = pin.agent ? agent : ink; g.fill();
+      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2);
+      g.fillStyle = pin.agent ? agent : ink; g.fill();
+      g.lineWidth = 2; g.strokeStyle = halo; g.stroke();
+      g.fillStyle = halo;
+      g.fillText(pin.label, cx, cy + 1);
+    }
+    g.globalAlpha = 1;
+    return canvas.toDataURL("image/png").split(",")[1];
   }
 
   /** Which side of a section to keep for a view: the one whose cut faces the camera. */
@@ -813,6 +886,7 @@ export class Viewer {
     this.applyHidden();
     this.recolor();
     this.render();
+    for (const f of this.sceneListeners) f();
   }
 
   /** The parts' own colours, from the code's color() rows: a palette name or any CSS colour. */
@@ -907,12 +981,17 @@ export class Viewer {
     this.render();
   }
 
-  private pickAt(ev: PointerEvent, edgesOnly: boolean): Pick | null {
+  /** The part's face or edge under the pointer, not a sketch's region (for the Note tool, docs/12). */
+  pickModel(ev: PointerEvent): Pick | null {
+    return this.pickAt(ev, false, true);
+  }
+
+  private pickAt(ev: PointerEvent, edgesOnly: boolean, noRegions = false): Pick | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((ev.clientX - rect.left) / rect.width) * 2 - 1, -((ev.clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
     // A sketch's regions come first: they are drawn over the part, and a sketch on a face is there to be extruded.
-    const region = edgesOnly ? undefined : this.raycaster.intersectObjects(this.regionFills, false)[0];
+    const region = edgesOnly || noRegions ? undefined : this.raycaster.intersectObjects(this.regionFills, false)[0];
     if (region) {
       const u = region.object.userData;
       return { kind: "region", index: u.index, type: "region", sketch: u.sketch, at: u.at, point: [region.point.x, region.point.y, region.point.z] };
@@ -1061,6 +1140,7 @@ export class Viewer {
     const hf = this.hoveredFeature, owners = this.data?.owners;
     if (hf) this.faceVertices.forEach((r, f) => { if (owners?.[f] === hf.index || hf.parts.includes(this.facePart[f])) paint(fc, r, COLORS.faceHover); });
     if (this.hovered) mark(this.hovered, COLORS.faceHover, COLORS.edgeHover);
+    for (const p of this.noted) mark(p, COLORS.faceHover, COLORS.edgeHover);
     for (const p of this.selection) mark(p, COLORS.faceSelected, COLORS.edgeSelected);
     fc.needsUpdate = ec.needsUpdate = true;
     this.updateMarkedEdges();
@@ -1078,6 +1158,7 @@ export class Viewer {
     const groups: [Pick[], THREE.Color][] = [
       [this.agent, COLORS.edgeAgent],
       [this.hovered ? [this.hovered] : [], COLORS.edgeHover],
+      [this.noted, COLORS.edgeHover],
       [this.selection, COLORS.edgeSelected],
     ];
     groups.forEach(([picks, color], i) => {

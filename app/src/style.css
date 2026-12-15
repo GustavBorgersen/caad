@@ -9,6 +9,7 @@
   --text: #1b2028; --muted: #5f6876; --faint: #848c98;
   --accent: #2563eb; --accent-soft: #e8f0fe; --accent-text: #1d4ed8; --on-accent: #ffffff;
   --agent: #7c3aed; --agent-soft: #f1eafe; --ok: #15803d; --err: #c62828; --err-soft: #fdecea;
+  --note: #1b2028; --note-halo: #ffffff; /* the user's notes for the agent (docs/12): ink with a halo, readable on any part colour */
   --part-hi: #e6e9ee; --part-lo: #56606c; --edge: #2a3039;
   /* a design's parts (colors.ts): orange, mediumseagreen, hotpink, gold, lightslategray, coral, yellowgreen, tan, indianred, silver; never a state colour */
   --part-1: #f5a04e; --part-2: #5fbf7a; --part-3: #f07aa8; --part-4: #f2cf4a; --part-5: #95a3b6; --part-6: #f4815f; --part-7: #a9cc52; --part-8: #d6ae7f; --part-9: #d9696b; --part-10: #c3c8cf;
@@ -30,6 +31,7 @@
   --text: #e6e9ee; --muted: #8e97a4; --faint: #717a87;
   --accent: #6ea8ff; --accent-soft: #1d2a40; --accent-text: #6ea8ff; --on-accent: #0b1220;
   --agent: #a78bfa; --agent-soft: #2a2140; --ok: #4ade80; --err: #f87171; --err-soft: #3a1f22;
+  --note: #e6e9ee; --note-halo: #111418;
   --part-hi: #b6bdc7; --part-lo: #343b45; --edge: #0b0d10;
   --part-1: #e0893a; --part-2: #4ba566; --part-3: #d9658f; --part-4: #d8b636; --part-5: #7d8ca0; --part-6: #dd6c4b; --part-7: #91b33f; --part-8: #bb9366; --part-9: #c15658; --part-10: #9aa1ab;
   --sel-hi: #8fb8ff; --sel-lo: #1e40af; --hov-hi: #4a6fb3; --hov-lo: #1c335f; --pre-hi: #7ee7d2; --pre-lo: #115e59;
@@ -484,3 +486,33 @@ dialog summary { cursor: pointer; color: var(--muted); }
 dialog a { color: var(--accent-text); }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* notes for the agent (docs/12): numbered pins on the model, a card to write and answer */
+#notes { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+#view.noting > canvas { cursor: crosshair; }
+.note-pin { position: absolute; left: 0; top: 0; width: 0; height: 0; padding: 0; border: 0; background: none; pointer-events: none; }
+.note-pin::before { content: ""; position: absolute; left: -4px; top: -4px; width: 8px; height: 8px; border-radius: 50%; background: var(--note); box-shadow: 0 0 0 2px var(--note-halo); }
+.note-pin .leader { position: absolute; left: 0; top: -1px; width: 16px; height: 2px; background: var(--note); transform: rotate(-45deg); transform-origin: 0 50%; box-shadow: 0 0 0 1px var(--note-halo); }
+.note-pin .badge, .note-card .badge { display: inline-flex; align-items: center; justify-content: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--note); color: var(--note-halo); font-weight: 700; font-size: var(--fs-s); }
+.note-pin .badge { position: absolute; left: 10px; top: calc(-33px - var(--stack, 0) * 26px); box-shadow: 0 0 0 2px var(--note-halo), var(--shadow); pointer-events: auto; cursor: pointer; transition: transform .12s; }
+.note-pin:hover .badge, .note-pin:focus-visible .badge { transform: scale(1.12); }
+.note-pin .bubble { position: absolute; left: 38px; top: calc(-33px - var(--stack, 0) * 26px); max-width: 240px; width: max-content; padding: 3px 8px; border-radius: 8px; background: var(--panel); color: var(--text); box-shadow: var(--shadow); font-size: var(--fs-s); white-space: pre-wrap; display: none; }
+.note-pin:hover .bubble { display: block; }
+.note-pin.agent::before, .note-pin.agent .leader, .note-pin.agent .badge, .note-card.agent .hd .badge { background: var(--agent); }
+.note-pin.resolved .badge { background: var(--note-halo); color: var(--note); box-shadow: 0 0 0 2px var(--note); }
+.note-pin.resolved { opacity: .55; }
+.note-pin.behind { opacity: .45; }
+.note-pin.unseen .badge::after { content: ""; position: absolute; right: -3px; top: -3px; width: 9px; height: 9px; border-radius: 50%; background: var(--agent); box-shadow: 0 0 0 2px var(--note-halo); }
+.note-card { position: absolute; width: 280px; display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); pointer-events: auto; font-size: var(--fs-s); }
+.note-card .hd { display: flex; align-items: center; gap: 8px; }
+.note-card .hd .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.note-card .hd .st { color: var(--muted); font-size: var(--fs-xs); }
+.note-card .hd .close { width: 24px; height: 24px; }
+.note-card textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 34px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--text); font: inherit; }
+.note-card textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.note-card p.text { margin: 0; white-space: pre-wrap; }
+.note-card .thread { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.note-card .thread li { white-space: pre-wrap; }
+.note-card .thread li.agent b { color: var(--agent); }
+.note-card .ft { display: flex; justify-content: space-between; align-items: center; }
+.note-card .ft .btn { height: 28px; padding: 0 10px; }

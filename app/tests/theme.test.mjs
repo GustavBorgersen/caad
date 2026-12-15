@@ -29,6 +29,7 @@ const PAIRS = [
   ["faint", "panel", GRAPHIC], ["cons", "view-bottom", GRAPHIC], ["axis-x", "view-bottom", GRAPHIC], ["axis-y", "view-bottom", GRAPHIC],
   ["sk-free", "view-bottom", GRAPHIC], ["sk", "view-bottom", GRAPHIC], ["plane", "view-bottom", GRAPHIC], ["edge", "part-hi", GRAPHIC],
   ["edge", "part-2", GRAPHIC], ["edge", "part-3", GRAPHIC], ["edge", "part-4", GRAPHIC], ["edge", "part-5", GRAPHIC],
+  ["note-halo", "note", TEXT], ["note-halo", "agent", TEXT], ["note", "view-bottom", GRAPHIC], ["note", "note-halo", GRAPHIC],
 ];
 
 for (const [name, tokens] of [["light", light], ["dark", dark]]) {
