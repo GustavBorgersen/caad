@@ -1,7 +1,7 @@
 // The agent's tools, answered by the page. Definitions (names, schemas) are in ../../bridge/tools.json.
 import { text, type ToolHandler, type ToolResult } from "./agent";
 import type { BuildResult, Feature, Kernel, Region, RenderSection, SelectInfo, SnippetParts } from "./kernel";
-import { anchorsOf, describeAnchor, type Note, type Notes } from "./notes";
+import { describeAnchor, type Note, type Notes } from "./notes";
 import { projectOf, solidParts, type ProjectFile, type Workspace, type WorkspaceIndex } from "./project";
 import type { Pick, RenderView, Viewer } from "./viewer";
 import { VERSION, versionedUrl } from "./version";
@@ -121,10 +121,14 @@ export function makeTools(app: App): Record<string, ToolHandler> {
     const moved = note.part && app.viewer.placement(note.part) ? " (as drawn; its mates show the part moved)" : "";
     const out = [
       `#${note.n} · ${note.author === "agent" ? "yours" : "from the user"} · ${note.status}${note.author === "user" && !note.read ? " · new" : ""}` +
+        `${note.changed ? " · changed" : ""}${note.gone ? " · its part is gone" : ""}` +
         `${inPicture === false ? " · not in the picture" : ""}${app.viewer.isHidden(note.part) ? " · its part is hidden" : ""}`,
-      note.text ? `  "${note.text}"` : "  (no text: the user points here)",
+      note.text ? `  "${note.text}"` : `  (no text: the user ${note.strokes?.length ? "drew this" : "points here"})`,
       `  On ${describeAnchor(note)}${where ? ` at ${where}` : ""}${moved}`,
     ];
+    if (note.strokes?.length) out.push(`  Drawn with ${note.strokes.length} stroke${note.strokes.length > 1 ? "s" : ""} on the model (in the picture${note.view ? "; a picture of the view it was drawn in follows when that differs" : ""}); the geometry below is what the strokes pass over or enclose. The point is where the last stroke ends.`);
+    if (note.changed) out.push(`  The geometry it pointed at changed in an edit${note.was?.length ? ` (it was ${note.was.map((a) => `${a.kind} ${a.selector}`).join(", ")})` : ""}: it is on the nearest ${note.anchors[0]?.kind ?? "geometry"} to its point now.`);
+    if (note.gone) out.push(`  Its part ${note.part} isn't in the design any more.`);
     for (const a of note.anchors) {
       let indices: number[] = [];
       try { indices = (await app.kernel.resolve(a.kind, a.selector)).value; } catch { /* the model changed meanwhile */ }
@@ -304,11 +308,24 @@ export function makeTools(app: App): Record<string, ToolHandler> {
       const marks = app.notes.pinMarks(notes);
       const picture = app.viewer.renderImage("current", 800, 600, marks);
       const shown = new Map(marks.map((m) => [m.n, m.shown]));
-      const out = [`Notes on ${app.path()}: ${open} open${resolved ? `, ${resolved} resolved` : ""}. The user sees each as a numbered pin; the picture is their view with the pins.`,
+      // Drawn notes: also the view each was drawn in, when it differs from the user's now (at most three).
+      const now = app.viewer.cameraView();
+      const dir = (v: { position: number[]; target: number[] }) => { const d = v.position.map((x, i) => x - v.target[i]); const l = Math.hypot(...d) || 1; return d.map((x) => x / l); };
+      const extra: { n: number; data: string }[] = [];
+      for (const note of notes) {
+        const view = note.strokes?.length ? app.notes.shownView(note) : null;
+        if (!view || extra.length >= 3) continue;
+        const [a, b] = [dir(view), dir(now)];
+        if (shown.get(note.n) && a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > Math.cos(Math.PI / 12)) continue; // much the same view
+        extra.push({ n: note.n, data: app.viewer.renderImage(view, 800, 600, marks.filter((m) => m.n === note.n)) });
+      }
+      const out = [`Notes on ${app.path()}: ${open} open${resolved ? `, ${resolved} resolved` : ""}. The user sees each as a numbered pin (drawn notes also as strokes); the first picture is their view with the pins.`,
         "Points are in the code's coordinates. Answer with reply_note (resolve=true when done); ask with add_note.", ""];
       for (const note of notes) out.push(...(await describeNote(note, shown.get(note.n))), "");
       app.notes.markRead(notes.map((x) => x.n));
-      return { content: [{ type: "image", data: picture, mimeType: "image/png" }, { type: "text", text: out.join("\n").trimEnd() }] };
+      return { content: [{ type: "image", data: picture, mimeType: "image/png" },
+        ...extra.flatMap((x) => [{ type: "text" as const, text: `Note ${x.n} in the view the user drew it in:` }, { type: "image" as const, data: x.data, mimeType: "image/png" }]),
+        { type: "text", text: out.join("\n").trimEnd() }] };
     },
 
     async reply_note({ number, text: answer, resolve = false }: { number: number; text: string; resolve?: boolean }) {
@@ -324,7 +341,7 @@ export function makeTools(app: App): Record<string, ToolHandler> {
       if (!words?.trim()) throw new Error("A note needs a text.");
       if (!selector && !point) throw new Error("Give a selector (the geometry the note is about), a point, or both.");
       await needKernel();
-      let anchors: ReturnType<typeof anchorsOf> = [], part: string | null = null, at = point ?? null;
+      let anchors: Note["anchors"] = [], part: string | null = null, at = point ?? null;
       if (selector) {
         const r = await app.kernel.highlightIndices(selector);
         if (r.error) throw new Error(r.error);
@@ -332,7 +349,7 @@ export function makeTools(app: App): Record<string, ToolHandler> {
         if (r.faces?.length) infos.push(await app.kernel.select("face", r.faces));
         if (r.edges?.length) infos.push(await app.kernel.select("edge", r.edges));
         if (!infos.length) throw new Error("The selector picks nothing in the shown model.");
-        anchors = anchorsOf(infos);
+        anchors = app.notes.anchorsFrom(infos);
         const first = infos[0].items[0];
         part = typeof first.part === "string" ? first.part : null;
         if (!at) {

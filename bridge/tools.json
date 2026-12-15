@@ -119,7 +119,7 @@
   },
   {
     "name": "get_notes",
-    "description": "The user's notes on the open design: places they pinned on the model with what they want, each numbered as the user sees it ('fix 2'). Per note: its text, the part, the point (in the code's coordinates), the face or edge under it with verified selectors (use those in code), its thread and status; and one picture of the user's view with the pins. Call it when the user mentions notes or get_status says there are unread ones. It marks them read.",
+    "description": "The user's notes on the open design: places they pinned on the model with what they want, each numbered as the user sees it ('fix 2'). Per note: its text, the part, the point (in the code's coordinates), the face or edge under it (or under its drawn strokes) with verified selectors (use those in code), its thread and status, and whether an edit changed what it pointed at; and a picture of the user's view with the pins and strokes (plus the view a drawing was made in, when different). Call it when the user mentions notes or get_status says there are unread ones. It marks them read.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -144,6 +144,25 @@ async function run() {
     check(r.text.includes("#1 · from the user · resolved") && r.text.includes("You: Done: thickness = 6") && r.text.includes("#2 · yours · open") && /bracket · (\d+ edges|edge)/.test(r.text), "all notes, with the thread", r.text);
     r = await call("reply_note", { number: 9, text: "x" });
     check(r.isError && r.text.includes("There is no note 9"), "reply_note refuses a note that isn't there", r.text);
+
+    // A drawn note (the pen, #104): its strokes and what they pass over; one marked changed after an edit (#103).
+    await page.keyboard.press("c");
+    const y = box.y + box.height * 0.74;
+    await page.mouse.move(box.x + box.width * 0.3, y);
+    await page.mouse.down();
+    for (let i = 1; i <= 8; i++) await page.mouse.move(box.x + box.width * (0.3 + 0.02 * i), y - 4 * i, { steps: 2 });
+    await page.mouse.up();
+    await page.waitForSelector(".note-card textarea.text", { timeout: 10_000 });
+    await page.keyboard.type("thinner here");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Escape"); // the Note tool
+    await page.waitForFunction(() => window.caad.notes.get(3)?.anchors.length, { timeout: 10_000 }); // the geometry under the stroke
+    await page.evaluate(() => window.caad.notes.update(2, { changed: true, was: [{ kind: "edge", selector: "bracket.edges()[3]", fragile: true, count: 1, type: "LINE" }] }));
+    r = await call("get_notes");
+    check(r.text.includes("#3 · from the user · open · new") && r.text.includes('"thinner here"') && r.text.includes("Drawn with 1 stroke on the model") && /face: \{/.test(r.text),
+      "get_notes: a drawn note, with the geometry under its stroke", r.text);
+    check(r.text.includes("#2 · yours · open · changed") && r.text.includes("it was edge bracket.edges()[3]"), "and a changed note says what it pointed at", r.text);
+    check(r.content.filter((c) => c.type === "image").length === 1, "the user's view is the view it was drawn in: one picture", r.content.map((c) => c.type));
   });
 
   step("write_part, edit_feature, export_part, open_part", async () => {

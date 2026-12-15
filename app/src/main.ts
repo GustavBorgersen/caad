@@ -36,7 +36,7 @@ mountMessages($("messages"));
 const kernel = new Kernel();
 const viewer = new Viewer($("view"));
 new ViewCube($("viewcube"), viewer);
-const notes = new Notes(viewer, kernel, $("view"), (text) => say(text)); // notes for the agent (docs/12)
+const notes = new Notes(viewer, kernel, $("view"), $("notes-panel"), (text) => say(text)); // notes for the agent (docs/12)
 notes.onChange = () => refreshCommands(); // the Note tool's active state in the toolbar
 const editor = new Editor($("editor"));
 const history = new History();
@@ -119,6 +119,8 @@ async function rebuild(): Promise<BuildResult | null> {
   viewer.setPlanes(r.planes);
   if (r.mesh || r.sketches.length) state.fitNext = false;
   restoreSelection(r.gen);
+  // Notes check their geometry against the whole model, built without errors (not a rollback or an edit's preview).
+  if (r.ok && state.upto === null && state.editing === null && !featureDialog.open && !sketcher.active) void notes.recheck(r.gen);
   const wasFailed = state.failed.has(state.path);
   if (r.ok) state.failed.delete(state.path); else if (r.timeline?.part) state.failed.add(state.path);
   const parts = openParts().join(" ");
@@ -1176,6 +1178,9 @@ agents.onCall = (name) => { $("agent-button").title = `Agent: ${name.replace(/_/
 // Look for bridges right away only if that doesn't make the browser ask; otherwise the agent dialog starts it.
 localAccess().then((a) => { if (a === "granted" || a === "none") agents.start(); });
 setupAgentDialog($<HTMLDialogElement>("agent-dialog"), $<HTMLButtonElement>("agent-button"), agents);
+notes.agentConnected = () => agents.connected.length > 0; // the notes list says whether the agent can read them
+const agentChange = agents.onChange;
+agents.onChange = (links) => { agentChange(links); notes.refresh(); };
 
 // Typing: saved after a pause, one step in the history per pause.
 let saveTimer = 0; // non-zero while an edit is waiting to be saved
@@ -1544,7 +1549,7 @@ register(
   { id: "shortcuts", label: "Keyboard shortcuts", icon: "keyboard", key: "?", run: () => shortcutSheet() },
   { id: "code", label: "Show or hide the code", icon: "code", key: "ctrl+j", run: () => showCode(document.body.classList.contains("code-hidden")) },
   { id: "escape", label: "Back out: cancel the dialog, clear the selection", key: "escape", mode: "part",
-    run: () => { if (notes.toolActive) notes.stopTool(); else if (featureDialog.open) featureDialog.cancel(); else if (!$("project-panel").hidden) { $("project-panel").hidden = true; } else clearSelection(); } },
+    run: () => { if (notes.toolActive) notes.stopTool(); else if (featureDialog.open) featureDialog.cancel(); else if (!$("project-panel").hidden) { $("project-panel").hidden = true; } else if (notes.listOpen) notes.closeList(); else clearSelection(); } },
   { id: "rename", label: "Rename the file, part or feature", key: "f2", mode: "part", enabled: () => !!files.focused() || !!focusedNamed() || !!focusedPart($("part-list")), run: () => {
     const p = focusedPart($("part-list"));
     if (p) { renamePart(p); return; }
@@ -1590,7 +1595,10 @@ viewer.onContext = (pick, ev) => {
       { label: "Fit", icon: "fit", key: "f", run: () => run("fit") },
       { label: "Isometric", icon: "cube", run: dir(1, -1.2, 0.9) }, { label: "Front", icon: "cube", run: dir(0, -1, 0) },
       { label: "Top", icon: "cube", run: dir(0, 0, 1) }, { label: "Right", icon: "cube", run: dir(1, 0, 0) },
-    ] }, { items: [{ label: "Keyboard shortcuts", icon: "keyboard", key: "?", run: () => shortcutSheet() }] }]);
+    ] }, { items: [
+      ...(notes.open && hasPart() ? [{ label: "Draw…", icon: "pen" as const, key: "c", run: () => void notes.startTool() }] : []),
+      { label: "Keyboard shortcuts", icon: "keyboard", key: "?", run: () => shortcutSheet() },
+    ] }]);
     return;
   }
   const later = (f: () => void) => () => setTimeout(f, 50); // after the selection is described
@@ -1622,6 +1630,7 @@ viewer.onContext = (pick, ev) => {
   const noteSection: MenuSection = { items: notes.open ? [
     { label: "Note here…", icon: "note", run: () => void notes.addAt(part) },
     ...(several ? [{ label: "Note on selection…", icon: "note" as const, meta: `${viewer.selection.length} items`, run: () => void notes.addAt(part, state.selection) }] : []),
+    { label: "Draw…", icon: "pen", key: "c", run: () => void notes.startTool() },
   ] : [] };
   menu(at, [{ header, items: pick.kind === "face" ? [
     { label: "Sketch on face", icon: "sketch", key: "s", disabled: !flat || !hasPart(), run: later(() => run("sketch")) },
@@ -1729,7 +1738,11 @@ $("settings").onclick = () => {
 };
 
 // A dialog in the dock replaces the code while it is open (docs/10).
-const docked = () => document.body.classList.toggle("docked", ["feature-panel", "sketch-panel", "ask-panel", "project-panel"].some((id) => !$(id).hidden));
+const docked = () => {
+  const dialog = ["feature-panel", "sketch-panel", "ask-panel", "project-panel"].some((id) => !$(id).hidden);
+  if (dialog && notes.listOpen) notes.closeList(); // a dialog takes the dock from the notes list
+  document.body.classList.toggle("docked", dialog || notes.listOpen);
+};
 new MutationObserver(docked).observe($("dock"), { subtree: true, attributes: true, attributeFilter: ["hidden"] });
 
 // --- Start-up: the last workspace, the examples, or the start page ---------------------------------------------------------

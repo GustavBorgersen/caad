@@ -29,8 +29,13 @@ export interface PointerTool {
 
 /** A face or edge of the part, or a region of a sketch no feature uses yet (`sketch`, and `at`: a point inside it in
  * the sketch's own coordinates, for regions(sk1, ...)). */
-/** A numbered pin to draw into a rendered picture (notes, docs/12): where it is shown; `shown` is set by the render. */
-export type PinMark = { at: THREE.Vector3; label: string; agent: boolean; resolved: boolean; shown?: boolean };
+/** A numbered pin to draw into a rendered picture (notes, docs/12): where it is shown, the strokes drawn with it (as
+ * shown); `shown` is set by the render. */
+export type PinMark = { at: THREE.Vector3; label: string; agent: boolean; resolved: boolean; strokes?: THREE.Vector3[][]; shown?: boolean };
+/** A note's strokes in the view (as shown): lines on the model that it hides where they go behind it. */
+export type NoteStrokes = { strokes: THREE.Vector3[][]; agent: boolean; faded: boolean };
+/** A camera: where it is, what it looks at and which way is up (a note's view, docs/12). */
+export type CamView = { position: [number, number, number]; target: [number, number, number]; up: [number, number, number] };
 
 export type Pick = { kind: "face" | "edge" | "region"; index: number; type: string; point: [number, number, number]; sketch?: string; at?: [number, number] };
 
@@ -119,6 +124,8 @@ export class Viewer {
   private placements: Record<string, number[]> = {};
   /** Handles drawn in the view that aren't part of the model: left out of renders. */
   readonly overlays = new THREE.Group();
+  private noteLines = new THREE.Group(); // notes' strokes (docs/12)
+  private lastNoteStrokes: NoteStrokes[] = [];
   private faceOfTriangle = new Uint32Array(0);
   private faceVertices: [number, number][] = []; // [first vertex, last vertex] per face
   private facePart = new Uint8Array(0); // each face's part, in the order of mesh.parts
@@ -175,7 +182,7 @@ export class Viewer {
     const sun = this.sun;
     sun.position.set(1, -1, 2);
     this.camera.add(sun); // light follows the camera, so every side is readable
-    this.scene.add(this.camera, this.overlays);
+    this.scene.add(this.camera, this.overlays, this.noteLines);
     new ResizeObserver(() => this.resize()).observe(el);
     this.bindPointer();
     this.resize();
@@ -603,6 +610,120 @@ export class Viewer {
     return !!hit && hit.distance < dist - Math.max(1e-3, dist * 1e-3);
   }
 
+  /** The camera as it is now. */
+  cameraView(): CamView {
+    const a = (v: THREE.Vector3): [number, number, number] => [v.x, v.y, v.z];
+    return { position: a(this.camera.position), target: a(this.controls.target), up: a(this.camera.up) };
+  }
+
+  /** Turn to a camera (a note's view), animated. */
+  setCameraView(v: CamView) {
+    const pos = new THREE.Vector3(...v.position), target = new THREE.Vector3(...v.target);
+    this.moveCamera(target, pos.clone().sub(target), new THREE.Vector3(...v.up), pos.distanceTo(target));
+  }
+
+  /** Turn the view's centre to a point, from the same direction and distance (a note's pin). */
+  focus(at: THREE.Vector3) {
+    const off = this.camera.position.clone().sub(this.controls.target);
+    this.moveCamera(at.clone(), off, this.camera.up.clone(), off.length());
+  }
+
+  /**
+   * What a face or edge is, as it was drawn (mates don't change it): its type and size and where it is, rounded, so
+   * a rebuild that keeps it gives the same key (a note checks that its geometry is still there, docs/12).
+   */
+  fingerprint(kind: "face" | "edge", index: number): string {
+    const d = this.drawn;
+    if (!d) return "";
+    if (kind === "face") return index < d.faces.length ? faceKey(d, index) : "";
+    const e = d.edges[index];
+    if (!e) return "";
+    let length = 0, cx = 0, cy = 0, cz = 0;
+    const p = e.points;
+    for (let k = 0; k + 5 < p.length; k += 3) {
+      const l = Math.hypot(p[k + 3] - p[k], p[k + 4] - p[k + 1], p[k + 5] - p[k + 2]);
+      length += l;
+      cx += l * (p[k] + p[k + 3]) / 2; cy += l * (p[k + 1] + p[k + 4]) / 2; cz += l * (p[k + 2] + p[k + 5]) / 2;
+    }
+    const r = (v: number) => (Math.round(v / 0.05) * 0.05).toFixed(2);
+    return length ? `${e.type}:${r(length)}:${r(cx / length)},${r(cy / length)},${r(cz / length)}` : `${e.type}:${r(p[0])},${r(p[1])},${r(p[2])}`;
+  }
+
+  /**
+   * The face or edge nearest to a point (as shown) among `which` (indices), or among a part's (its name; null: all),
+   * with the nearest point on it; null when there are none (the part isn't in the model).
+   */
+  closest(at: THREE.Vector3, kind: "face" | "edge", which: string | null | number[]): { index: number; point: THREE.Vector3; distance: number } | null {
+    const d = this.data;
+    if (!d) return null;
+    const p = which === null || Array.isArray(which) ? -1 : this.partNames.indexOf(which);
+    if (typeof which === "string" && p < 0) return null;
+    const only = Array.isArray(which) ? new Set(which) : null;
+    const use = (i: number) => (only ? only.has(i) : p < 0 || (kind === "face" ? this.facePart : this.edgePart)[i] === p);
+    let best: { index: number; point: THREE.Vector3; distance: number } | null = null;
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), q = new THREE.Vector3();
+    const consider = (index: number) => {
+      const l = q.distanceTo(at);
+      if (!best || l < best.distance) best = { index, point: q.clone(), distance: l };
+    };
+    if (kind === "face") {
+      const tri = new THREE.Triangle();
+      d.faces.forEach(([start, count], f) => {
+        if (!use(f)) return;
+        for (let i = start; i < start + count; i += 3) {
+          tri.set(a.fromArray(d.positions, 3 * d.indices[i]), b.fromArray(d.positions, 3 * d.indices[i + 1]), c.fromArray(d.positions, 3 * d.indices[i + 2]));
+          tri.closestPointToPoint(at, q);
+          consider(f);
+        }
+      });
+    } else {
+      const seg = new THREE.Line3();
+      d.edges.forEach((e, i) => {
+        if (!use(i)) return;
+        const pts = e.points;
+        for (let k = 0; k + 5 < pts.length; k += 3) {
+          seg.set(a.fromArray(pts, k), b.fromArray(pts, k + 3)).closestPointToPoint(at, true, q);
+          consider(i);
+        }
+      });
+    }
+    return best;
+  }
+
+  /** Show notes' strokes on the model (docs/12): depth-tested, so the part hides what is behind it. */
+  setNoteStrokes(notes: NoteStrokes[]) {
+    this.lastNoteStrokes = notes;
+    this.disposeGroup(this.noteLines);
+    for (const o of this.strokeLines(notes)) this.noteLines.add(o);
+    this.render();
+  }
+
+  /** Lines for strokes: a wide halo, then the ink over it (the faces are drawn pushed back, so lines on them win). */
+  private strokeLines(notes: NoteStrokes[]): THREE.Object3D[] {
+    const out: THREE.Object3D[] = [];
+    const [ink, agent, halo] = ["--note", "--agent", "--note-halo"].map((t) => new THREE.Color(token(t)));
+    for (const n of notes) {
+      const pos: number[] = [];
+      for (const s of n.strokes) for (let i = 1; i < s.length; i++) pos.push(s[i - 1].x, s[i - 1].y, s[i - 1].z, s[i].x, s[i].y, s[i].z);
+      if (!pos.length) continue;
+      // The halo writes no depth, so the ink over it is never cut by it (only the part hides either).
+      ([[halo, 6, 4, false], [n.agent ? agent : ink, 3, 5, true]] as const).forEach(([color, linewidth, order, depthWrite]) => {
+        const line = new LineSegments2(new LineSegmentsGeometry().setPositions(pos),
+          this.lineMaterial({ color: color.getHex(), linewidth, transparent: n.faded, opacity: n.faded ? 0.45 : 1, depthTest: true, depthWrite }));
+        line.renderOrder = order;
+        out.push(line);
+      });
+    }
+    return out;
+  }
+
+  private disposeGroup(g: THREE.Group) {
+    for (const o of [...g.children]) {
+      g.remove(o);
+      if (o instanceof LineSegments2) { o.geometry.dispose(); o.material.dispose(); }
+    }
+  }
+
   /** Whether a part is hidden in the view (the parts list's eye). */
   isHidden(part: string | null | undefined): boolean { return !!part && this.hiddenNames.has(part); }
 
@@ -613,6 +734,7 @@ export class Viewer {
     this.recolor();
     this.setSketches(this.lastSketches, false);
     this.setPlanes(this.lastPlanes);
+    this.setNoteStrokes(this.lastNoteStrokes);
     this.offscreen?.setClearColor(COLORS.background);
     this.render();
   }
@@ -630,13 +752,21 @@ export class Viewer {
    * PNG (base64, no data: prefix) for the agent. "current" is the user's camera; named views frame the
    * whole part from that side. The user's view is not changed.
    */
-  renderImage(view: RenderView = "current", width = 800, height = 600, pins: PinMark[] = []): string {
+  renderImage(view: RenderView | CamView = "current", width = 800, height = 600, pins: PinMark[] = []): string {
     const offscreen = this.offscreenRenderer();
     offscreen.setSize(width, height, false);
     const cam = this.camera.clone();
     cam.aspect = width / height;
     const dirs = VIEW_DIRS;
-    if (view !== "current" && this.data && dirs[view]) {
+    if (typeof view === "object") { // a camera of its own: a note's, as the user drew it
+      const target = new THREE.Vector3(...view.target);
+      cam.position.set(...view.position);
+      cam.up.set(...view.up);
+      const dist = Math.max(1e-3, cam.position.distanceTo(target));
+      cam.near = dist / 100;
+      cam.far = dist * 100;
+      cam.lookAt(target);
+    } else if (view !== "current" && this.data && dirs[view]) {
       const [x0, y0, z0, x1, y1, z1] = this.data.bbox;
       const center = new THREE.Vector3((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
       const radius = Math.max(1, Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2);
@@ -658,7 +788,15 @@ export class Viewer {
     const res = this.lineResolution.clone();
     this.lineResolution.set(width, height);
     this.overlays.visible = false; // the drag handles aren't part of the model
+    // The pictured notes' strokes (not those shown in the view): on the model, hidden behind it as in the view.
+    const pictured = new THREE.Group();
+    for (const o of this.strokeLines(pins.filter((p) => p.strokes?.length).map((p) => ({ strokes: p.strokes!, agent: p.agent, faded: p.resolved })))) pictured.add(o);
+    this.noteLines.visible = false;
+    this.scene.add(pictured);
     offscreen.render(this.scene, cam);
+    this.scene.remove(pictured);
+    this.disposeGroup(pictured);
+    this.noteLines.visible = true;
     this.overlays.visible = true;
     this.lineResolution.copy(res);
     this.scene.remove(cam);
@@ -683,10 +821,10 @@ export class Viewer {
     g.font = `600 ${r + 2}px system-ui, sans-serif`;
     g.textAlign = "center";
     g.textBaseline = "middle";
+    const screen = (v: THREE.Vector3) => { const p = v.clone().project(cam); return { x: ((p.x + 1) / 2) * w, y: ((1 - p.y) / 2) * h, z: p.z }; };
     for (const pin of pins) {
-      const p = pin.at.clone().project(cam);
-      const x = ((p.x + 1) / 2) * w, y = ((1 - p.y) / 2) * h;
-      pin.shown = p.z < 1 && x >= 0 && x <= w && y >= 0 && y <= h;
+      const { x, y, z } = screen(pin.at);
+      pin.shown = z < 1 && x >= 0 && x <= w && y >= 0 && y <= h;
       if (!pin.shown) continue;
       g.globalAlpha = this.occluded(pin.at, cam) || pin.resolved ? 0.45 : 1;
       const cx = x + 1.6 * r, cy = y - 1.6 * r; // the badge up and to the right, a leader to the point
