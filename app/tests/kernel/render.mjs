@@ -46,8 +46,15 @@ describe("offscreen render helpers", () => {
     check(near(region.bbox[3], 5), "the section goes through the middle of the region, when one is given", region.bbox);
     const other = call("render_part", example("plate.py"), "caad-examples/designs/plate.py", undefined, files, { plane: "XY", keep: "below" });
     check(other.ok && near(other.meshes[0].bbox[5], 1.5) && other.meshes[0].cut.length === 1, "render_part sections too", other.meshes[0]?.bbox);
-    check(call("render_snippet", "[part, Location((0, 0, 500)) * part]", {}, { plane: "XY", offset: 200, keep: "above" }).meshes.length === 1,
-      "a shape wholly on the other side is left out");
+    const kept = call("render_snippet", "[part, Location((0, 0, 500)) * part]", {}, { plane: "XY", offset: 200, keep: "above" }).meshes;
+    check(kept.length === 1 && kept[0].shape === 1, "a shape wholly on the other side is left out; the mesh says which shape it is of (its colour)", kept.map((m) => m.shape));
+  });
+
+  test("the open design's parts each on their own (render with zoom or a section: each part in its colour, #109)", () => {
+    call("set_project", files);
+    call("run", example("snap_box.py"), "caad-examples/designs/snap_box.py");
+    const r = call("render_snippet", "_caad_parts");
+    check(r.meshes.length === 2 && r.meshes.map((m) => m.shape).join() === "0,1", "a mesh per part, in the view's order", r.summaries);
   });
 });
 

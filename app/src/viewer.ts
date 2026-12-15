@@ -11,7 +11,7 @@ import { PALETTE, partToken } from "./colors";
 
 export type SketchPlane = { origin: number[]; x: number[]; y: number[]; z: number[] };
 export type RenderView = "current" | "iso" | "front" | "back" | "top" | "bottom" | "left" | "right";
-export type RenderOptions = { view?: RenderView; width?: number; height?: number; zoom?: number; region?: [number, number, number, number, number, number] };
+export type RenderOptions = { view?: RenderView; width?: number; height?: number; zoom?: number; region?: [number, number, number, number, number, number]; colors?: THREE.Color[] };
 const VIEW_DIRS: Record<Exclude<RenderView, "current">, [number, number, number]> = {
   iso: [1, -1.2, 0.9], front: [0, -1, 0], back: [0, 1, 0], top: [0, 0, 1], bottom: [0, 0, -1], left: [-1, 0, 0], right: [1, 0, 0],
 };
@@ -854,7 +854,7 @@ export class Viewer {
    * Offscreen PNG of one or more meshes (each in its own colour; a section's cut faces darker), without changing
    * the user's scene, camera or open part.
    */
-  renderMeshes(meshes: Mesh[], { view = "current", width = 800, height = 600, zoom = 1, region }: RenderOptions = {}): string {
+  renderMeshes(meshes: Mesh[], { view = "current", width = 800, height = 600, zoom = 1, region, colors }: RenderOptions = {}): string {
     if (!meshes.length) return this.renderImage(view, width, height);
     const offscreen = this.offscreenRenderer();
     offscreen.setSize(width, height, false);
@@ -876,7 +876,8 @@ export class Viewer {
       faceGeo.setAttribute("position", new THREE.BufferAttribute(mesh.positions, 3));
       faceGeo.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
       faceGeo.computeVertexNormals();
-      const color = partColors[i % partColors.length];
+      const k = mesh.shape ?? i; // the shape it is of: a section leaves some out
+      const color = colors?.[k] ?? partColors[k % partColors.length];
       const faceMat = new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0, side: THREE.DoubleSide });
       // A section's cut faces: a flat fill (unlit, as CAD programs draw sections), close to the text colour so it stands out from shaded faces.
       const cutMat = new THREE.MeshBasicMaterial({ color: color.clone().lerp(new THREE.Color(token("--text")), 0.85), side: THREE.DoubleSide });
@@ -1007,6 +1008,9 @@ export class Viewer {
     this.recolor();
     this.render();
   }
+
+  /** The parts' colours as the view draws them, in the order of the mesh (their own color() rows, else the palette's). */
+  get partColorList(): THREE.Color[] { return this.partNames.map((_, i) => this.partColor(i)); }
 
   /** The parts' names, in the order of the mesh (their colours' order too). */
   get partNames(): (string | null)[] { return (this.data?.parts ?? []).map((p) => p.name); }

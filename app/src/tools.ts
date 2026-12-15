@@ -385,11 +385,12 @@ export function makeTools(app: App): Record<string, ToolHandler> {
       if (snippet || section || region || zoom !== 1) {
         await needKernel();
         if (!snippet) needPart();
-        const code = snippet ?? "part";
+        const code = snippet ?? "_caad_parts"; // the open design: each part on its own, in its colour in the view
         const r = await app.kernel.renderSnippet(code, await snippetParts(code), section, region);
         if (!r.meshes.length) throw new Error(section ? "Nothing is left on the kept side of the section: change its offset." : "The snippet returned no non-empty shapes to render.");
         const label = snippet ? `snippet: ${r.meshes.length} shape${r.meshes.length === 1 ? "" : "s"}${r.meshes.length > 1 ? ", each in its own colour, in order: orange, mediumseagreen, hotpink, gold, lightslategray, coral, yellowgreen, tan, indianred, silver" : ""}` : app.path()!;
-        return shot(app.viewer.renderMeshes(r.meshes, opts), label, (r.output ? `\nSnippet output:\n${r.output}` : ""));
+        const colors = snippet ? undefined : app.viewer.partColorList;
+        return shot(app.viewer.renderMeshes(r.meshes, { ...opts, colors }), label, (r.output ? `\nSnippet output:\n${r.output}` : ""));
       }
       needPart();
       return { content: [

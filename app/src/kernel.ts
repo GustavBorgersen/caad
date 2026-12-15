@@ -19,6 +19,8 @@ export type Mesh = {
   parts?: { name: string | null; faces: [number, number]; edges: [number, number] }[];
   /** Faces on a section's cut (offscreen renders only), drawn in their own shade. */
   cut?: number[];
+  /** Offscreen renders: the shape it is of, in the list rendered (a section leaves out shapes with nothing kept). */
+  shape?: number;
 };
 
 export type Feature = {

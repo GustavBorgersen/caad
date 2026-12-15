@@ -4500,6 +4500,7 @@ def _snippet_env(parts=None):
     env = _env()
     cur = globals().get("_current") or {}
     env["part"] = cur.get("shape")
+    env["_caad_parts"] = [shape for _, shape in cur.get("parts") or []]  # each part on its own (render: its own colour)
     env["load_part"] = _part_loader(parts)
     return env
 
@@ -4549,18 +4550,20 @@ def render_snippet(code, parts=None, section=None, region=None):
         shapes = value
     else:
         raise ValueError("The snippet's last expression must be a Shape or a non-empty list of Shapes.")
-    shapes = [s for s in shapes if s is not None and not s.is_null]
-    return {"output": out.getvalue()[-8000:], "meshes": _render_meshes(shapes, section, region),
-            "summaries": [_summary(s) for s in shapes]}
+    kept = [(i, s) for i, s in enumerate(shapes) if s is not None and not s.is_null]
+    shapes = [s for _, s in kept]
+    meshes = [{**m, "shape": kept[m["shape"]][0]} for m in _render_meshes(shapes, section, region)]  # index in the result
+    return {"output": out.getvalue()[-8000:], "meshes": meshes, "summaries": [_summary(s) for s in shapes]}
 
 
 def _render_meshes(shapes, section=None, region=None):
     """Meshes for an offscreen render. With `section` ({"plane": "XY" | "XZ" | "YZ", "offset": mm, "keep": "below" |
     "above"}) each shape is cut by that plane through the middle of `region` (or of all the shapes) plus the offset,
-    keeping the side below (towards -Z, -Y or -X) or above it; each mesh lists the faces on the cut in `cut`."""
+    keeping the side below (towards -Z, -Y or -X) or above it; each mesh lists the faces on the cut in `cut`, and
+    `shape`: the shape it is of (a section leaves out shapes with nothing on the kept side)."""
     from build123d import Compound, Keep, Vector
     if not section:
-        return [{**tessellate(s), "cut": []} for s in shapes]
+        return [{**tessellate(s), "cut": [], "shape": i} for i, s in enumerate(shapes)]
     axis = {"XY": 2, "XZ": 1, "YZ": 0}[section["plane"]]
     if region:
         lo, hi = region[axis], region[axis + 3]
@@ -4576,7 +4579,7 @@ def _render_meshes(shapes, section=None, region=None):
     plane = Plane(origin=origin, z_dir=normal)
     keep = Keep.TOP if section.get("keep") == "above" else Keep.BOTTOM
     out = []
-    for s in shapes:
+    for index, s in enumerate(shapes):
         kept = s.split(plane, keep=keep)
         if kept is None:
             continue
@@ -4587,7 +4590,7 @@ def _render_meshes(shapes, section=None, region=None):
         cut = [i for i, f in enumerate(kept.faces())
                if f.geom_type == GeomType.PLANE and abs(abs(f.normal_at().dot(Vector(*normal))) - 1) < 1e-6
                and abs((f.center().X, f.center().Y, f.center().Z)[axis] - at) < 1e-4]
-        out.append({**tessellate(kept), "cut": cut})
+        out.append({**tessellate(kept), "cut": cut, "shape": index})
     return out
 
 
