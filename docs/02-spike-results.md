@@ -124,6 +124,51 @@ That is code *running*, so the only thing that skips it is a **memory snapshot**
 
 **Still to verify in a real browser:** an `https://` site connecting to `ws://127.0.0.1` is allowed (localhost counts as a secure context), but Chrome's Local Network Access rules show a one-time permission prompt. Expected, not a blocker.
 
+## Spike 5 — Kiri:Moto's slicing engine under CAAD's own UI
+
+**Date:** 2026-12-21 · **Code:** `spike/05-kiri/` · **Issue:** [#78](https://github.com/GustavBorgersen/caad/issues/78)
+
+Can [Kiri:Moto](https://github.com/GridSpace/grid-apps) (grid.space, MIT, 4.7.0) slice in the page as an engine in the background, with no UI of its own, fed CAAD's meshes, loading everything from the site's own origin? **Yes.**
+
+**How it is driven.** Kiri's `Engine` class is not the way in: it brings Kiri's app onto the page (3.9 MB: its widgets, three.js, its app API), and an engine used twice sliced the previous model again. Instead a small client of our own (`kiri.mjs`, ~100 lines) talks to Kiri's slicing worker directly, with the messages Kiri's app uses: `clear`, `sync` (a flat list of triangles and the model's place on the plate), `slicePre`, `slice`, `slicePost`, `prepare`, `export`. Several models are several parts on one plate, each in its own place. Nothing of Kiri's UI or app runs on the page.
+
+**The build** (`build.mjs`) bundles only the worker and its pool worker from a grid-apps checkout, with Kiri's own esbuild options. It makes Kiri's three absolute `/wasm/…` paths relative to the worker, so the site can live in a subfolder (it fails if Kiri changes those lines), and writes Kiri's FDM defaults out as JSON: a client sends complete settings.
+
+| Check (headless Chromium, every other host blocked) | Result |
+| :-- | :-- |
+| Download | 5.8 MB, **1.9 MB gzipped** (1.5 MB brotli): worker 3.8 MB, pool worker 1.3 MB, `manifold.wasm` 0.5 MB, `kiri-geo.wasm` 0.07 MB |
+| Requests | only the site's own files; works with every other host blocked |
+| Worker start | ~0.4 s |
+| The page while slicing | no frame gap over 17 ms: it stays at 60 fps, the work is all in the worker |
+| Memory | the worker's heap is ~175 MB after the pump body, kept until the next slice; freed by ending the worker |
+
+Slicing CAAD's examples (STL from CAAD's kernel, `models.mjs`) with Kiri's Prusa MK3S+ profile, 0.2 mm layers:
+
+| Model | Size (mm) | Layers | Slicing | Print, filament (Kiri's estimate) |
+| :-- | :-- | --: | --: | :-- |
+| bracket | 60 × 40 × 44 | 220 | 1.0 s (2.1 s with the worker's start) | 97 min, 5.5 m |
+| plate | 50 × 30 × 3 | 15 | 0.3 s | 14 min, 1.0 m |
+| pump body | 100 × 100 × 35 | 175 | 8.6–10.6 s | 5.0 h, 16.5 m (11.6 MB of G-code) |
+| snap box: box, lid | 60 × 40 × 30, 60 × 40 × 9 | 150, 45 | 0.4 s, 0.2 s | 105 min, 38 min |
+| bracket, box and plate on one plate | | 220 | 1.3–1.5 s | 3.6 h, 11.6 m |
+| pump body, 0.3 mm, gyroid 30 %, 2 walls | | 117 | 11.7 s | 3.0 h, 11.6 m |
+
+- **The G-code** has the printer profile's start and end code, `;; LAYER n of N` per layer and `; feature shells | sparse infill | solid fill | support | brim` per feature. The export also gives the print time and the filament length.
+- **Settings reach the slicer**: layer height, infill type and density, walls, automatic supports (the lid, printed as drawn, gets supports under its top) and a brim. Kiri's names can mislead: `firstLayerBrim` is the brim of belt printers, `outputBrimCount` the usual one.
+- **Profiles are plain JSON.** Kiri ships 59 FDM printer profiles (Prusa MK3S+ and mini, Bambu A1 and P1S, Creality, Anycubic, Ultimaker, …) with their start and end G-code; the process settings are ~90 keys.
+- **Supports** are automatic, or *manual*: from areas painted on the model (`anno.paint`), which is doc 11's *painted support areas* for later.
+- **A layer preview** can be drawn from the G-code alone (`preview.mjs`: the extruding moves per layer, by feature), so it doesn't depend on the slicer. Reading and drawing the pump body's 11.6 MB takes 1–2 s on a 2D canvas; CAAD would build the lines once per slice in its 3D view. Kiri's `prepare` also sends its own per-layer render data (in its own encoding), which isn't needed.
+- **The pool workers don't speed up FDM slicing** (8.8 s without, 9.1–9.5 s with; they stay idle), so CAAD can leave them off.
+- **The slowest step is the pump body**: its curved faces give a fine mesh (575 kB of STL). A coarser tessellation for slicing is a lever if it matters.
+
+**Caveats.**
+- The worker's messages and setting names are Kiri's internals, not a documented API: pin the version and keep a test that slices an example.
+- The models need ids and names: the G-code says `start object id: undefined`, and some printers use those labels to cancel one object.
+- Bambu printers want their own format (a 3MF with G-code inside); not tried.
+- Kiri is MIT, so its notice must ship with it. It is largely one maintainer's work, but it is active (4.7.0, May 2026).
+
+**Conclusion:** Kiri:Moto works as a background engine with CAAD's own UI on top: about 2 MB, from the site's own origin, off the page's thread, with settings as data and G-code plus preview data out.
+
 ## Conclusion
 
 The architecture holds: **static site + build123d in WebAssembly + PlaneGCS on both sides + a tiny stdio MCP bridge**. Start-up stays at **~45–60 s once per session** — dominated by OpenCascade's Python bindings initialising, not by download or compilation (1d). That is accepted; the UI hides it (cached geometry, kernel in a Web Worker), and a working memory snapshot is a later optimisation.
@@ -137,4 +182,15 @@ cd spike/04-browser && python3 -m http.server 8765   # open http://127.0.0.1:876
 cd spike/02-planegcs && npm install && node sketch.mjs
 python3 -m venv .venv && .venv/bin/pip install planegcs && .venv/bin/python sketch.py
 cd spike/03-mcp-bridge && npm install && node test.mjs
+```
+
+Spike 5 needs a grid-apps checkout (4.7.0 was commit `d138275`), its npm packages and its webpack steps, then the app's `npm install` (the runner uses its puppeteer-core and the kernel tests' Node kernel):
+
+```bash
+git clone --depth 1 https://github.com/GridSpace/grid-apps /tmp/grid-apps && cd /tmp/grid-apps
+npm install --ignore-scripts --omit=dev && npm install --no-save --ignore-scripts esbuild@0.25 webpack@5 webpack-cli@5
+npx webpack --config bin/webpack-three-esm.js && npx webpack --config bin/webpack-jszip-esm.js && npx webpack --config bin/webpack-quickjs-esm.js
+cd <caad>/spike/05-kiri && node build.mjs /tmp/grid-apps   # dist/
+node models.mjs                                      # models/: the examples as STL, from CAAD's kernel
+node run.mjs                                         # the suite; G-code and previews in out/ (or: node run.mjs bracket+plate)
 ```
