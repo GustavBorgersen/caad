@@ -9,7 +9,7 @@
 A CAAD project is any folder today: the page lists every `.py` file that imports build123d (up to five levels deep) and the kernel runs one file at a time. That was enough for the MVP, but:
 
 - **Parts can't share code.** A part that imports a project file (`from params import wall`) fails in the page: the kernel only has the open file.
-- **No place for what isn't a part.** Exports (STEP, STL), assemblies (phase 3) and print files (phase 4) need homes, and the browser should show each kind of file for what it is.
+- **No place for what isn't a part.** Exports (STEP, STL), assemblies (phase 3) and plates for printing (phase 4) need homes, and the browser should show each kind of file for what it is.
 - **No project file.** Nothing records what a project needs (the build123d version) or CAAD's settings, or where one project ends and the next begins.
 
 Working in the browser is the normal way to use CAAD. Running parts outside it must stay possible (everything is code), but needs no features of its own.
@@ -35,7 +35,7 @@ my-workspace/              the folder you open
 │   │   ├── pump_body.py
 │   │   └── lid.py
 │   ├── exports/           STEP / STL, written by Export: a design's assembly (exports/box.step), its parts (exports/box/lid.stl)
-│   └── print/             slicing (doc 11): print files, profiles (printer, material, print) and G-code
+│   └── print/             slicing (doc 11): plates; printers and materials are the workspace's (`printers/`, `materials/`), G-code goes to `exports/`
 └── fermenter/             another project
     └── …
 ```

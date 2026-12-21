@@ -345,7 +345,7 @@ In the page's kernel (build123d 0.13 in Node, as the tests boot it):
 | **Mate syntax** | A named top-level statement whose arguments are geometry, the part taken from each selector: `lid_hinge = revolute(<box's edge>, <lid's edge>, angle=60, range=(0, 110))`; `fastened(lid, knob)` takes parts; values are keyword arguments; `place(part, Location(…))` for free parts (step 7, 2026-12-04) |
 | **Our own placement maths** | caad computes placements itself rather than calling `connect_to`: it must record instead of moving, and the view needs the same formula for dragging |
 | **How it ships** | Small steps, each a complete pull request into `main`, with the agent's side in each step (*Build order*) |
-| **Print orientation** | Not in the design: parts are drawn as used, and the print file says which face goes down (doc 11) |
+| **Print orientation** | Not in the design: parts are drawn as used, and the plate says which face goes down (doc 11) |
 
 ## Open
 
@@ -380,6 +380,6 @@ Each step comes with kernel tests (`app/tests/kernel/`) and UI tests (`app/tests
 
 On 2026-11-30 a printable box with a snap-fit lid was modelled through the agent, as two part files sharing their sizes in `params.py`: the lid has ridges on its lip that click into grooves in the box's walls. Without several parts per file, the lid had to be modelled upside down, as it prints, and its fit to the box was checked by placing it by hand in snippets. The steps above turn it into what this doc describes: **one design, the lid drawn on the box's rim in its closed position** (steps 1–3), in the new examples (step 4), exported as a labelled assembly and one STL per part (step 5), and later held by a mate (steps 8+). It is the test case for each step.
 
-### Orientation: modelled as used, printed as the print file says
+### Orientation: modelled as used, printed as the plate says
 
-Parts are drawn where and how they're used: the lid on the box, closed. How a part lies on the print bed is not part of the design but of the print job: the print file's `down` face (doc 11, a selector, so it survives edits). Until slicing exists, a part's STL is exported as drawn and turned over in the slicer. This replaces modelling a part upside down for printing, which only made sense while each part had to be its own file.
+Parts are drawn where and how they're used: the lid on the box, closed. How a part lies on the print bed is not part of the design but of the plate it is printed on: the plate's `down` face (doc 11, a selector, so it survives edits). Until slicing exists, a part's STL is exported as drawn and turned over in the slicer. This replaces modelling a part upside down for printing, which only made sense while each part had to be its own file.
