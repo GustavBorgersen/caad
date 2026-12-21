@@ -3,3 +3,6 @@ node_modules/
 *.snapshot
 01-build123d-wasm/wheels/
 .venv/
+05-kiri/dist/
+05-kiri/models/
+05-kiri/out/
