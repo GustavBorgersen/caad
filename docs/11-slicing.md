@@ -159,7 +159,7 @@ One more mode of the same layout (doc 09): only the commands and the left rail's
 
 ## Later
 
-- **Import materials** from the standard formats of other slicers (OrcaSlicer and Bambu Studio filament profiles, PrusaSlicer, Cura).
+- **Import materials** from the standard formats of other slicers (OrcaSlicer and Bambu Studio filament profiles, PrusaSlicer, Cura) ([#121](https://github.com/GustavBorgersen/caad/issues/121)).
 - **Arrange** (Kiri's automatic packing) and **copies** of one part (`count`).
 - **Painted supports** (Kiri's manual supports, from areas painted on the model) and per-region settings.
 - **Slicing while the plate is open**, after each change, instead of only on Slice.
@@ -187,11 +187,11 @@ Each step a complete pull request into `main` with the agent's side, as in doc 0
 
 | Step | What | Done when |
 | :-- | :-- | :-- |
-| **1** | **The engine and the files**: Kiri in the build (pinned, fetched like the kernel), CAAD's client in a worker; plates, printers and materials (format, stacking, the shipped materials); a plate opens with its file in the code pane and its parts on the bed; Slice and Export (G-code); the Files tree's groups; the `slice` tool, `list_parts`, the guide | A plate written by hand or by the agent slices to `exports/<plate>.gcode` for the Ender 3 V2 |
-| **2** | **Slice mode**: *Print* from a part (new or existing plate), *Add printer…* and *Add material…*, the Plate tab, the basics panel, moving and turning parts on the bed, Lay flat | From a part to G-code with the mouse, no file editing |
-| **3** | **Layers and changes**: the layers with a slider and feature colours, print time and filament, *out of date*, flagged and missing parts, warnings | You can check a slice before printing, and see when it is stale |
-| **4** | **Bambu 3MF**: `output = "bambu-3mf"`, object labels, X1 and H2 printers | Test prints on an X1 and an H2 |
-| **5** | **Files on a plate**: STL, STEP and 3MF from `imports/` and `exports/`, *Print* on an imported or exported file | An imported STL prints beside a CAAD part |
-| **6** | **Arrange and copies** | Several copies of a part, packed on the bed |
+| **1** ([#115](https://github.com/GustavBorgersen/caad/issues/115)) | **The engine and the files**: Kiri in the build (pinned, fetched like the kernel), CAAD's client in a worker; plates, printers and materials (format, stacking, the shipped materials); a plate opens with its file in the code pane and its parts on the bed; Slice and Export (G-code); the Files tree's groups; the `slice` tool, `list_parts`, the guide | A plate written by hand or by the agent slices to `exports/<plate>.gcode` for the Ender 3 V2 |
+| **2** ([#116](https://github.com/GustavBorgersen/caad/issues/116)) | **Slice mode**: *Print* from a part (new or existing plate), *Add printer…* and *Add material…*, the Plate tab, the basics panel, moving and turning parts on the bed, Lay flat | From a part to G-code with the mouse, no file editing |
+| **3** ([#117](https://github.com/GustavBorgersen/caad/issues/117)) | **Layers and changes**: the layers with a slider and feature colours, print time and filament, *out of date*, flagged and missing parts, warnings | You can check a slice before printing, and see when it is stale |
+| **4** ([#118](https://github.com/GustavBorgersen/caad/issues/118)) | **Bambu 3MF**: `output = "bambu-3mf"`, object labels, X1 and H2 printers | Test prints on an X1 and an H2 |
+| **5** ([#119](https://github.com/GustavBorgersen/caad/issues/119)) | **Files on a plate**: STL, STEP and 3MF from `imports/` and `exports/`, *Print* on an imported or exported file | An imported STL prints beside a CAAD part |
+| **6** ([#120](https://github.com/GustavBorgersen/caad/issues/120)) | **Arrange and copies** | Several copies of a part, packed on the bed |
 
 Step 1 makes the whole path work end to end, for the agent and through the files, before the mode's UI; step 2 makes it a few clicks. Bambu comes after the preview because the test prints at work are easier to judge with it, but it can move up if the work printers matter first.
